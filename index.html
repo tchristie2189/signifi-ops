@@ -1266,11 +1266,21 @@ const XL_HEADERS=['SO Number','Kiosk ID / Naming Convention','Form Factor','Quan
   'Quality Start Date','Quality End Date','Final QC Date','Vinyl / Branding Date','UAT Date',
   'Training Date','Uninstallation Date','Ship Date','Delivery Date','Installation Date',
   'Installation Time','Technician Details','Carrier','Tracking Number'];
+// EXPORT-ONLY columns, appended AFTER the 32 XL_HEADERS columns.
+// Deliberately NOT part of XL_HEADERS: the importer treats every non-date
+// XL_HEADERS entry as REQUIRED, so adding PM there would reject every workbook
+// downloaded before today. Keeping it out means the importer never looks the
+// column up (colOf is built from XL_HEADERS alone), so a PM cell is read by
+// nothing and editing it changes nothing — informational, exactly as specified.
+// PM is a PROJECT-level field (projects.pm), so the same value repeats on every
+// SO row; the Project Setup block at the top of the sheet already shows it as
+// context in the same way.
+const XL_EXPORT_EXTRA_HEADERS=['PM'];
 // Excel column → canonical so_details column.
 // Build stamp. Shown in the import preview footer and exposed as
 // window.OPSHUB_BUILD so a UAT failure can never again be ambiguous between
 // "the fix is wrong" and "the browser is running the old file".
-const OPSHUB_BUILD='2026-09-30 · operational-status-na-v1';
+const OPSHUB_BUILD='2026-10-13 · excel-pm-column-v1';
 try{window.OPSHUB_BUILD=OPSHUB_BUILD;}catch(e){}
 const XL_SO_CONFIG_MAP={
   'Kiosk ID / Naming Convention':'naming_convention','Site Address':'address',
@@ -1628,6 +1638,9 @@ function xlExportRowForSO(proj,so){
   Object.entries(XL_DATE_MAP).forEach(([col,def])=>{
     cell[col]=resolveMsDateForSO(proj.id,def.key,so)||'';
   });
+  // Informational, export-only: the project's assigned PM, repeated on every SO
+  // row of a multi-SO project. Read-only — nothing imports it back.
+  cell['PM']=proj.pm||'';
   return cell;
 }
 function xlDiffExistingSO(proj,so,rec){
@@ -2132,6 +2145,18 @@ async function xlBuildWorkbook(proj){
     c.border={bottom:{style:'medium',color:{argb:RED}}};
     ws.getColumn(i+1).width=Math.max(13,Math.min(30,h.length+4));
   });
+  // Export-only columns, only on a populated project export — the blank New
+  // Project template is left exactly as it was, since there is no project to
+  // read a PM from and nothing would import it.
+  const EXTRA=populated?XL_EXPORT_EXTRA_HEADERS:[];
+  EXTRA.forEach((h,j)=>{
+    const i=XL_HEADERS.length+j;
+    const c=ws.getCell(10,i+1); c.value=h;
+    c.font={name:'DM Sans',size:10,bold:true};
+    c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFF3F4F6'}};
+    c.border={bottom:{style:'medium',color:{argb:RED}}};
+    ws.getColumn(i+1).width=Math.max(13,Math.min(30,h.length+4));
+  });
   // Pre-populated SO rows, all canonical (see xlExportRowForSO).
   sos.forEach((so,r)=>{
     const row=xlExportRowForSO(proj,so);
@@ -2139,6 +2164,13 @@ async function xlBuildWorkbook(proj){
       const c=ws.getCell(11+r,i+1);
       const v=row[h];
       if(v===''||v==null)return;              // leave truly blank, never "" vs null noise
+      c.value=v;
+      c.font={name:'DM Sans',size:10};
+    });
+    EXTRA.forEach((h,j)=>{
+      const v=row[h];
+      if(v===''||v==null)return;
+      const c=ws.getCell(11+r,XL_HEADERS.length+j+1);
       c.value=v;
       c.font={name:'DM Sans',size:10};
     });
