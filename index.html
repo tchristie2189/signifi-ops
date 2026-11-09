@@ -148,6 +148,7 @@ body{font-family:var(--font);background:var(--gray-50);color:var(--black);min-he
 .wnav:hover{background:var(--gray-100);}
 .wlabel{font-size:12px;color:var(--gray-700);min-width:150px;text-align:center;font-weight:500;}
 .week-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:1rem;}
+.week-grid.wk-7{grid-template-columns:repeat(7,minmax(0,1fr));}
 .day-col{background:var(--white);border:1px solid var(--gray-100);border-radius:var(--radius-lg);min-height:140px;overflow:hidden;}
 .day-col.today-col{border:2px solid var(--black);}
 .day-hdr{padding:8px 10px 6px;border-bottom:1px solid var(--gray-100);}
@@ -346,7 +347,7 @@ body{font-family:var(--font);background:var(--gray-50);color:var(--black);min-he
 }
 @media(max-width:800px){
   .metrics-row{grid-template-columns:repeat(2,1fr)!important;}
-  .week-grid{grid-template-columns:1fr;}
+  .week-grid,.week-grid.wk-7{grid-template-columns:1fr;}
   .intake-grid,.form-grid,.ms-intake-grid{grid-template-columns:1fr;}
   .glance-grid{grid-template-columns:1fr;}
   .header-inner{padding:0 1rem;}
@@ -6107,10 +6108,12 @@ function renderGlance(){
   const allActive=projects.filter(p=>p.status!=='complete');
   const allArchived=projects.filter(p=>p.status==='complete');
   const overdue=milestones.filter(m=>isMilestoneOverdue(m)).length;
-  const adHocMs=getAdHocAsMilestones().filter(m=>!pmFilter||m._raw?.pm===pmFilter);
-  const adHocOverdue=adHocMs.filter(m=>daysDiff(m.date)<0&&m._status!=='Complete').length;
+  // _done is judged per source schedule (e.g. Delivered for ad hoc shipping),
+  // replacing a bare status==='Complete' check that never matched shipping.
+  const adHocMs=getAdHocAsMilestones().filter(m=>!pmFilter||m._pm===pmFilter);
+  const adHocOverdue=adHocMs.filter(m=>daysDiff(m.date)<0&&!m._done).length;
   const thisWeek=milestones.filter(m=>m.date&&daysDiff(m.date)>=0&&daysDiff(m.date)<=6).length;
-  const adHocThisWeek=adHocMs.filter(m=>daysDiff(m.date)>=0&&daysDiff(m.date)<=6&&m._status!=='Complete').length;
+  const adHocThisWeek=adHocMs.filter(m=>daysDiff(m.date)>=0&&daysDiff(m.date)<=6&&!m._done).length;
   const active=allActive.length;
   const inProd=allActive.filter(p=>{const s=getMsDate(p.id,'production-start');const e=getMsDate(p.id,'production-end');if(!s||!e)return false;const t=today();return t>=new Date(s+'T00:00:00')&&t<=new Date(e+'T00:00:00');}).length;
   const inQa=allActive.filter(p=>{const s=getMsDate(p.id,'quality-start');const e=getMsDate(p.id,'quality-end');if(!s||!e)return false;const t=today();return t>=new Date(s+'T00:00:00')&&t<=new Date(e+'T00:00:00');}).length;
@@ -6568,13 +6571,13 @@ async function syncSingleSOFieldsToProject(projId,so,updates){
 // ── OVERVIEW ───────────────────────────────────────────────
 function renderOverview(){
   const el=document.getElementById('tab-overview');
-  const adHocMsOv=getAdHocAsMilestones().filter(m=>!pmFilter||m._raw?.pm===pmFilter);
+  const adHocMsOv=getAdHocAsMilestones().filter(m=>!pmFilter||m._pm===pmFilter);
   const upcoming=milestones.filter(m=>m.date&&daysDiff(m.date)>=0&&daysDiff(m.date)<=14).length
-    +adHocMsOv.filter(m=>daysDiff(m.date)>=0&&daysDiff(m.date)<=14&&m._status!=='Complete').length;
+    +adHocMsOv.filter(m=>daysDiff(m.date)>=0&&daysDiff(m.date)<=14&&!m._done).length;
   const overdue=milestones.filter(m=>isMilestoneOverdue(m)).length
-    +adHocMsOv.filter(m=>daysDiff(m.date)<0&&m._status!=='Complete').length;
+    +adHocMsOv.filter(m=>daysDiff(m.date)<0&&!m._done).length;
   const thisWeek=milestones.filter(m=>m.date&&daysDiff(m.date)>=0&&daysDiff(m.date)<=6).length;
-  const adHocThisWeekOv=adHocMsOv.filter(m=>daysDiff(m.date)>=0&&daysDiff(m.date)<=6&&m._status!=='Complete').length;
+  const adHocThisWeekOv=adHocMsOv.filter(m=>daysDiff(m.date)>=0&&daysDiff(m.date)<=6&&!m._done).length;
   const proj=activeProjects('overview').find(p=>p.id===selectedProjId)||projects.find(p=>p.id===selectedProjId);
   // Kiosk ID in the Overview header. On a multi-SO project there is no single
   // correct value, so this no longer calls getSOConfigSummary(proj) with no SO
@@ -6773,14 +6776,29 @@ function renderOverview(){
       ${ovSummary?msoSummaryTable(proj):`<div class="milestone-grid">${msHtml||'<div class="empty-state">No milestones yet.</div>'}</div>`}
     </div>`:'<div class="empty-state">No projects yet.</div>'}`;
 }
-async function quickStatusAdHoc(adHocId,status){
-  if(!adHocId)return;
-  await sb.from('adhoc_schedule').update({status}).eq('id',adHocId);
-  // Update local adhoc data
-  ['shipping','installation'].forEach(dept=>{
-    const r=adHocRows[dept]?.find(x=>x.id===adHocId);
-    if(r)r.status=status;
-  });
+// Weekly status control for standalone events. Routes the write to the table
+// the event came from (adhoc_schedule / vinyl_schedule / planogram_schedule),
+// matched by the row id carried on the event — never by array position — and
+// only accepts a status from that source's own option list.
+async function quickStatusAdHoc(adHocId,status,source){
+  if(!adHocId||!status)return;
+  source=source||'adhoc_schedule';
+  const table={adhoc_schedule:'adhoc_schedule',vinyl_schedule:'vinyl_schedule',planogram_schedule:'planogram_schedule'}[source];
+  if(!table){showToast('⚠ Unknown schedule source');return;}
+  const idStr=String(adHocId);
+  let rows=[];
+  if(table==='adhoc_schedule')rows=['shipping','installation'].flatMap(d=>(adHocRows[d]||[]).filter(x=>String(x.id)===idStr).map(r=>({r,dept:d})));
+  else rows=(table==='vinyl_schedule'?vinylSchedule:planogramSchedule).filter(x=>String(x.id)===idStr).map(r=>({r,dept:table==='vinyl_schedule'?'vinyl':'planogram'}));
+  const first=rows[0];
+  if(!first){showToast('⚠ That entry no longer exists — reload to refresh');renderWeek();return;}
+  const allowed=adHocStatusOptsFor(source,first.dept);
+  if(!allowed.includes(status)){showToast('⚠ "'+status+'" is not a valid status for this schedule');renderWeek();return;}
+  const patch={status};
+  if(table!=='adhoc_schedule')patch.updated_at=new Date().toISOString();
+  const{error}=await sb.from(table).update(patch).eq('id',first.r.id);
+  if(error){showToast('⚠ Save failed: '+error.message);renderWeek();return;}
+  rows.forEach(x=>{x.r.status=status;});
+  showToast('Status saved ✓');
   renderWeek();
 }
 async function quickStatusMs(msId,val){
@@ -6936,50 +6954,71 @@ function renderWeek(){
   const we=addD(weekStart,6);
   const ap=filterBySA(filterBySales(filterByPM(activeProjects('week'))));
   const allMs=milestones.filter(m=>ap.some(p=>p.id===m.project_id)).map(m=>{const p=projects.find(x=>x.id===m.project_id);return{...m,projectName:p?p.name:'',_projId:p?p.id:null,_so:m.so_tag||p?.so_number||'',_pm:p?.pm||''};});
-  // Include ad hoc shipping/installation in week view. Ad hoc entries have no
-  // Solution Architect concept, so — same as Calendar — they drop out
-  // entirely whenever an SA filter is active rather than ignoring it.
-  const adHocMs=getAdHocAsMilestones().filter(m=>m._status!=='Complete'&&(!pmFilter||m._raw?.pm===pmFilter)&&(!salesFilter||false)&&!saFilter);
+  // Every dated standalone schedule entry (ad hoc shipping/delivery,
+  // installation/training, standalone vinyl and planogram).
+  //  • Completed entries follow the page's own "Hide completed" toggle, with
+  //    "completed" judged by each source schedule's status vocabulary.
+  //  • PM / Sales / SA: an entry is kept under an active filter only when the
+  //    source actually records a matching owner (its own field, or a real
+  //    project link). Unassigned standalone entries never match a specific
+  //    owner, and reappear as soon as that filter is cleared.
+  const hideDoneWeek=!!hideCompleted['week'];
+  const adHocMs=getAdHocAsMilestones().filter(m=>{
+    if(hideDoneWeek&&m._done)return false;
+    if(pmFilter&&(m._pm||'')!==pmFilter)return false;
+    if(salesFilter&&adHocOwner(m,'sales')!==salesFilter)return false;
+    if(saFilter&&adHocOwner(m,'solutions')!==saFilter)return false;
+    return true;
+  });
   const allMsWithAdhoc=[...allMs,...adHocMs];
-  const overdueMs=allMsWithAdhoc.filter(m=>m.date&&daysDiff(m.date)<0&&daysDiff(m.date)>=-14&&isMilestoneOverdue(m));
+  const overdueMs=allMsWithAdhoc.filter(m=>m.date&&daysDiff(m.date)<0&&daysDiff(m.date)>=-14&&isScheduleEventOverdue(m));
   const overdueHtml=overdueMs.length?`<details style="margin-bottom:1rem;background:var(--red-light);border:1px solid var(--red-mid);border-radius:var(--radius);padding:0">
     <summary style="padding:8px 13px;cursor:pointer;font-size:11px;font-weight:600;color:var(--red);list-style:none;display:flex;align-items:center;justify-content:space-between">
       <span>⚠ ${overdueMs.length} overdue milestone${overdueMs.length>1?'s':''} (last 14 days)</span>
       <span style="font-size:10px;font-weight:400">click to expand ▾</span>
     </summary>
-    <div style="padding:4px 13px 10px">${overdueMs.map(m=>`<div style="font-size:11px;color:var(--red);padding:2px 0">${esc(m.label)}${m._adhoc?' <span style="font-size:9px;background:var(--blue);color:white;padding:1px 4px;border-radius:6px">Ad hoc</span>':''} — ${m.projectName} (was ${fmt(m.date)})</div>`).join('')}</div>
+    <div style="padding:4px 13px 10px">${overdueMs.map(m=>`<div style="font-size:11px;color:var(--red);padding:2px 0">${m._adhoc?esc(m._typeLabel)+': ':''}${esc(m.label)}${m._adhoc?' <span style="font-size:9px;background:var(--blue);color:white;padding:1px 4px;border-radius:6px">Ad hoc</span>':''} — ${m.projectName} (was ${fmt(m.date)})</div>`).join('')}</div>
   </details>`:'';
-  const DAY=['Monday','Tuesday','Wednesday','Thursday','Friday'];
+  const DAY=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const t=today();
   // Apply dept filter
   const filteredMsWithAdhoc=weekDeptFilter?allMsWithAdhoc.filter(m=>{
     if(weekDeptFilter==='adhoc')return m._adhoc;
     if(m._adhoc){
-      // Ad hoc entries belong to shipping or installation — surface them when that
-      // dept is filtered so the schedule view shows the whole picture, not just
-      // tracked-project milestones. (Previously ad hoc was excluded from every
-      // dept filter except the standalone "Ad Hoc" option.)
-      return m._dept===weekDeptFilter;
+      // Each standalone event lists the departments it belongs to (_depts):
+      // ad hoc shipping/delivery → shipping; installation/training →
+      // installation; standalone vinyl → vinyl (its ship date also →
+      // shipping); standalone planogram → planogram.
+      return (m._depts||[m._dept]).includes(weekDeptFilter);
     }
+    if(weekDeptFilter==='planogram')return !!pgRoleOf(m);
     const deptKeyMap={shipping:['shipping','delivery'],arrival:['arrival','parts-arrival'],production:['production-start','production-end','inventory-pick'],qa:['quality-start','quality-end'],uat:['uat'],vinyl:['vinyl'],installation:['training','installation']};
     if(weekDeptFilter==='ui')return m.key==='other'&&/ui\s*(start|end)/i.test(m.label||'');
     return (deptKeyMap[weekDeptFilter]||[]).includes(m.key);
   }):allMsWithAdhoc;
-  const daysHtml=[0,1,2,3,4].map(i=>{
+  // The header covers Monday–Sunday. Saturday/Sunday columns are added
+  // whenever anything visible falls on the weekend, so weekend entries can't
+  // silently disappear from a week whose range includes them.
+  const evsOnDay=d=>filteredMsWithAdhoc.filter(m=>m.date&&sameDay(new Date(m.date+'T00:00:00'),d));
+  const showWeekend=[5,6].some(i=>evsOnDay(addD(weekStart,i)).length>0);
+  const dayIdx=showWeekend?[0,1,2,3,4,5,6]:[0,1,2,3,4];
+  const daysHtml=dayIdx.map(i=>{
     const d=addD(weekStart,i);const isT=sameDay(d,t);
-    const evs=filteredMsWithAdhoc.filter(m=>m.date&&sameDay(new Date(m.date+'T00:00:00'),d));
+    const evs=evsOnDay(d);
     return`<div class="day-col${isT?' today-col':''}"><div class="day-hdr"><div class="day-name">${DAY[i]}${isT?'<span class="today-pip"></span>':''}</div><div class="day-num">${d.getDate()}</div></div><div class="day-events">${evs.length?evs.map(e=>{
-        const isDone=e._adhoc?(e._status==='Complete'):isMilestoneEffectivelyDone(e);
-        const adHocStatusSel=e._adhoc?`<select style="font-size:9px;padding:1px 3px;border:none;border-radius:3px;background:rgba(255,255,255,0.3);font-family:var(--font);cursor:pointer;margin-top:2px" onchange="quickStatusAdHoc('${e._raw?.id}',this.value)" onclick="event.stopPropagation()"><option value="Scheduled"${e._status!=='Complete'?'selected':''}>Scheduled</option><option value="Complete"${e._status==='Complete'?'selected':''}>Complete</option></select><button onclick="event.stopPropagation();openEditAdHoc('${e._raw?.dept}','${e._raw?.id}')" style="font-size:9px;padding:1px 5px;border:none;border-radius:3px;background:rgba(255,255,255,0.25);cursor:pointer;margin-left:3px">edit</button>`:
+        const isDone=e._adhoc?!!e._done:isMilestoneEffectivelyDone(e);
+        const ahOpts=e._adhoc?(e._status&&!(e._statusOpts||[]).includes(e._status)?[e._status,...(e._statusOpts||[])]:(e._statusOpts||[])):[];
+        const ahSid=e._adhoc?esc(String(e._sourceId).replace(/\\/g,'\\\\').replace(/'/g,"\\'")):'';
+        const adHocStatusSel=e._adhoc?`<select style="font-size:9px;padding:1px 3px;border:none;border-radius:3px;background:rgba(255,255,255,0.3);font-family:var(--font);cursor:pointer;margin-top:2px" title="Status in the ${esc(e._schedDept==='vinyl'?'Vinyl':e._schedDept==='planogram'?'Planogram':'Ad hoc '+e._schedDept)} schedule" onchange="quickStatusAdHoc('${ahSid}',this.value,'${e._source}')" onclick="event.stopPropagation()">${e._status?'':'<option value="" selected>—</option>'}${ahOpts.map(o=>`<option value="${esc(o)}"${o===e._status?' selected':''}>${esc(o)}</option>`).join('')}</select><button onclick="event.stopPropagation();openAdHocEventEditor('${e._source}','${ahSid}','${e._schedDept||''}')" style="font-size:9px;padding:1px 5px;border:none;border-radius:3px;background:rgba(255,255,255,0.25);cursor:pointer;margin-left:3px">edit</button>`:
           `<select style="font-size:9px;padding:1px 3px;border:none;border-radius:3px;background:rgba(255,255,255,0.3);font-family:var(--font);cursor:pointer;margin-top:2px" onchange="quickStatusMs('${e.id}',this.value)" onclick="event.stopPropagation()"><option value="pending"${!isDone?'selected':''}>Pending</option><option value="done"${isDone?'selected':''}>Done</option></select>`;
         const statusSel=adHocStatusSel;
-        const projLink=e._projId?`<span style="cursor:pointer;text-decoration:underline;opacity:0.8" onclick="event.stopPropagation();goToProjPage('${e._projId}')">${e.projectName}</span>`:e.projectName;
+        const projLink=e._projId?`<span style="cursor:pointer;text-decoration:underline;opacity:0.8" onclick="event.stopPropagation();goToProjPage('${e._projId}')">${e.projectName}</span>`:(e._adhoc?(e.client?esc(e.client):'<span style="opacity:0.6">No customer</span>'):e.projectName);
         const soLine=e._so?`<div style="font-family:var(--mono);font-size:9px;color:var(--red);margin-top:1px;opacity:0.85">${e._so}</div>`:'';
         const namingConv=(!e._adhoc&&e._projId)?(getSOConfigSummary(projects.find(x=>x.id===e._projId),e._so||'').naming_convention||''):'';
         const namingLine=namingConv?`<div style="font-family:var(--mono);font-size:9px;color:var(--gray-500);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${namingConv.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}">${namingConv}</div>`:'';
-        const pmName=e._adhoc?(e._raw?.pm||''):(e._pm||'');
+        const pmName=e._adhoc?(e._pm||''):(e._pm||'');
         const pmLine=pmName?`<div style="font-size:9px;color:var(--gray-500);margin-top:1px;opacity:0.9">PM: ${pmName}</div>`:'';
-        return`<div class="ev ${isDone?'ev-done':TYPE_CLS[e.key]||'ev-other'}"><div class="ev-type">${e._adhoc?'Ad hoc':getMilestoneDisplayLabel(e)}</div><div class="ev-name">${esc(e.label)}</div><div class="ev-proj">${projLink}${e._adhoc?' 📦':''}</div>${soLine}${namingLine}${pmLine}${statusSel}</div>`;
+        return`<div class="ev ${isDone?'ev-done':TYPE_CLS[e.key]||'ev-other'}"><div class="ev-type">${e._adhoc?esc(e._typeLabel)+' <span style="font-size:8px;background:var(--blue);color:white;padding:0 4px;border-radius:6px;letter-spacing:0;text-transform:none;font-weight:600">Ad hoc</span>':getMilestoneDisplayLabel(e)}</div><div class="ev-name">${esc(e.label)}</div><div class="ev-proj">${projLink}${e._adhoc?' 📦':''}</div>${soLine}${namingLine}${pmLine}${statusSel}</div>`;
       }).join(''):'<div class="empty-day">—</div>'}</div></div>`;
   }).join('');
   el.innerHTML=`
@@ -7000,6 +7039,7 @@ function renderWeek(){
         <option value="uat"${weekDeptFilter==='uat'?' selected':''}>🖥 UAT</option>
         <option value="vinyl"${weekDeptFilter==='vinyl'?' selected':''}>🎨 Vinyl</option>
         <option value="installation"${weekDeptFilter==='installation'?' selected':''}>🔧 Installation</option>
+        <option value="planogram"${weekDeptFilter==='planogram'?' selected':''}>🗂 Planogram</option>
         <option value="adhoc"${weekDeptFilter==='adhoc'?' selected':''}>📌 Ad Hoc</option>
       </select>
       ${hideCompletedBtn('week')}
@@ -7014,30 +7054,138 @@ function renderWeek(){
       <div class="leg"><div class="leg-dot" style="background:#16a34a"></div>UAT</div>
       <div class="leg"><div class="leg-dot" style="background:#db2777"></div>Installation</div>
     </div>
-    <div class="week-grid">${daysHtml}</div>`;
+    <div class="week-grid${showWeekend?' wk-7':''}">${daysHtml}</div>`;
 }
 function shiftW(n){weekStart=addD(weekStart,n*7);renderWeek();}
 function goToday(){weekStart=monday(today());renderWeek();}
 
 
 // ── AD HOC AS PSEUDO-MILESTONES ────────────────────────────
-// Converts ad hoc rows into milestone-like objects so they surface in all views
+// Converts every dated standalone (non-project) schedule entry into a
+// milestone-like event so it can surface beside project milestones in every
+// view that calls this helper (Week, Glance, Overview, Briefing, Calendar,
+// Insights, Mission Control).
+//
+// Sources and the dated fields each one actually stores:
+//   adhoc_schedule (dept=shipping)      ship_date, delivery_date
+//   adhoc_schedule (dept=installation)  training_date, install_date
+//   vinyl_schedule  (is_standalone)     date (vinyl), ship_date
+//   planogram_schedule (is_standalone)  plan_start, plan_end, date
+//
+// Project-linked vinyl/planogram rows are deliberately EXCLUDED: their dates
+// are read back from the canonical milestones (see loadAll), so the milestone
+// itself already appears — including the schedule row would duplicate it.
+// Virtual (unsaved, id=null) rows are excluded for the same reason.
+//
+// Every event carries a stable, source-aware id
+//   adhoc:<table>:<row id>:<date column>
+// plus _source/_sourceId/_field so edits and status changes always hit the
+// right table and row, however the in-memory arrays are re-sorted or reloaded.
+// One row with two dated activities (e.g. ship + delivery on the same day)
+// produces two distinct events with different ids and type labels.
+const ADHOC_EVENT_SPECS={
+  shipping:[
+    {field:'ship_date',prop:'shipDate',key:'shipping',lbl:'Pack & ship',depts:['shipping'],legacy:'adhoc-ship-'},
+    {field:'delivery_date',prop:'deliveryDate',key:'delivery',lbl:'Delivery',depts:['shipping']}
+  ],
+  installation:[
+    {field:'training_date',prop:'trainingDate',key:'training',lbl:'Training',depts:['installation']},
+    {field:'install_date',prop:'installDate',key:'installation',lbl:'Installation',depts:['installation'],legacy:'adhoc-inst-'}
+  ],
+  vinyl:[
+    {field:'date',prop:'date',key:'vinyl',lbl:'Vinyl',depts:['vinyl']},
+    {field:'ship_date',prop:'shipDate',key:'shipping',lbl:'Vinyl job ship',depts:['vinyl','shipping']}
+  ],
+  planogram:[
+    {field:'plan_start',prop:'planStart',key:'other',lbl:'Planogram start',depts:['planogram']},
+    {field:'plan_end',prop:'planEnd',key:'other',lbl:'Planogram end',depts:['planogram']},
+    {field:'date',prop:'date',key:'other',lbl:'Planogram date',depts:['planogram']}
+  ]
+};
+// Completion is judged by each source schedule's OWN status vocabulary:
+//   adhoc shipping  → SHIP_STATUS_OPTS. The ship event is done once the unit
+//                     has left (Picked up / Shipped / Delivered); the delivery
+//                     event only when Delivered.
+//   everything else → STATUS_OPTS, done = Complete.
+// A legacy 'Complete' (the old Week dropdown wrote it to shipping rows too)
+// is honoured everywhere so those rows don't resurface as open.
+function adHocEventIsDone(source,dept,field,status){
+  const s=String(status||'').trim().toLowerCase();
+  if(s==='complete'||s==='completed')return true;
+  if(source==='adhoc_schedule'&&dept==='shipping'){
+    if(s==='delivered')return true;
+    if(field==='ship_date'&&(s==='shipped'||s==='picked up'))return true;
+  }
+  return false;
+}
+function adHocStatusOptsFor(source,dept){
+  return(source==='adhoc_schedule'&&dept==='shipping')?SHIP_STATUS_OPTS:STATUS_OPTS;
+}
+function adHocLinkedProject(r){return r&&r.project_id?projects.find(p=>p.id===r.project_id)||null:null;}
+// Ownership is only ever read from data the source actually holds: the row's
+// own field, or a real project link. Standalone rows with neither are
+// unassigned — they are never given a guessed Sales/SA owner.
+function adHocOwner(e,kind){
+  const r=e&&e._raw||{};
+  if(r[kind])return r[kind];
+  return adHocLinkedProject(r)?.[kind]||'';
+}
 function getAdHocAsMilestones(){
-  const ship=(adHocRows.shipping||[]).map(r=>({
-    id:'adhoc-ship-'+r.id,project_id:null,key:'shipping',
-    label:r.name,date:r.shipDate||r.ship_date||'',
-    _adhoc:true,_dept:'shipping',_status:r.status,
-    projectName:r.name,so:r.so||'',client:r.client||'',
-    _raw:r
-  }));
-  const inst=(adHocRows.installation||[]).map(r=>({
-    id:'adhoc-inst-'+r.id,project_id:null,key:'installation',
-    label:r.name,date:r.installDate||r.install_date||'',
-    _adhoc:true,_dept:'installation',_status:r.status,
-    projectName:r.name,so:r.so||'',client:r.client||'',
-    _raw:r
-  }));
-  return[...ship,...inst].filter(m=>m.date);
+  const out=[];const seen=new Set();
+  const dateOf=(r,spec)=>{
+    const v=(spec.prop in r)?r[spec.prop]:r[spec.field];
+    return v?String(v).slice(0,10):'';
+  };
+  const emit=(source,dept,r,specs)=>{
+    if(!r||r.id===null||r.id===undefined||r.id==='')return;
+    const linked=adHocLinkedProject(r);
+    specs.forEach(spec=>{
+      const date=dateOf(r,spec);
+      if(!date)return;
+      const id='adhoc:'+source+':'+r.id+':'+spec.field;
+      if(seen.has(id))return;seen.add(id);
+      out.push({
+        id,_eventId:id,project_id:null,key:spec.key,
+        label:r.name||'(unnamed)',date,
+        _adhoc:true,_source:source,_sourceId:String(r.id),_field:spec.field,
+        _dept:spec.depts[0],_depts:spec.depts,_schedDept:dept,
+        _typeLabel:spec.lbl,
+        _status:r.status||'',_done:adHocEventIsDone(source,dept,spec.field,r.status),
+        _statusOpts:adHocStatusOptsFor(source,dept),
+        // Legacy id the Dept Check-in uses for this row's primary date, so an
+        // existing check-in stoplight still informs the overdue check.
+        _checkinId:spec.legacy?spec.legacy+r.id:null,
+        projectName:r.name||'',so:r.so||'',client:r.client||'',
+        _so:r.so||'',_pm:r.pm||linked?.pm||'',
+        _raw:r
+      });
+    });
+  };
+  (adHocRows.shipping||[]).forEach(r=>emit('adhoc_schedule','shipping',r,ADHOC_EVENT_SPECS.shipping));
+  (adHocRows.installation||[]).forEach(r=>emit('adhoc_schedule','installation',r,ADHOC_EVENT_SPECS.installation));
+  (vinylSchedule||[]).filter(v=>v&&(v.is_standalone||!v.project_id)).forEach(r=>emit('vinyl_schedule','vinyl',r,ADHOC_EVENT_SPECS.vinyl));
+  (planogramSchedule||[]).filter(v=>v&&(v.is_standalone||!v.project_id)).forEach(r=>emit('planogram_schedule','planogram',r,ADHOC_EVENT_SPECS.planogram));
+  return out;
+}
+// Overdue check that works for both kinds of event. Project milestones are
+// unchanged; ad hoc events are never overdue once their source status says
+// done, and otherwise defer to the same rule via their legacy check-in id.
+function isScheduleEventOverdue(m){
+  if(!m)return false;
+  if(!m._adhoc)return isMilestoneOverdue(m);
+  if(m._done)return false;
+  return isMilestoneOverdue({...m,id:m._checkinId||m.id});
+}
+// Routes the weekly "edit" button to the editor that owns the source row.
+function openAdHocEventEditor(source,id,dept){
+  if(source==='adhoc_schedule'){
+    const hit=resolveAdHocRow(dept,String(id));
+    if(!hit){showToast('⚠ That ad hoc entry no longer exists — reload to refresh');return;}
+    openEditAdHoc(hit.dept,String(id));
+    return;
+  }
+  if(source==='vinyl_schedule'){openEditSchedRow('vinyl',String(id));return;}
+  if(source==='planogram_schedule'){openEditSchedRow('planogram',String(id));return;}
 }
 // ── DEPT / GANTT ───────────────────────────────────────────
 function buildGantt(startKeys,endKeys,segsFn,title,legend){
@@ -8663,6 +8811,110 @@ async function removeSchedRow(type,i){
   if(type==='vinyl')renderVinyl();else renderPlanogram();
   showToast('Removed');
 }
+// ── STANDALONE VINYL / PLANOGRAM ROW EDITOR ─────────────────────────
+// Opened from the Week view's "edit" on a standalone vinyl or planogram
+// event. Same fields as the existing "Add vinyl job" / "Add planogram" modal,
+// and — like the Vinyl table's standalone branch of vinylDateSync — writes the
+// schedule row's own columns, because a standalone row has no milestone that
+// owns its dates. Rows are matched by id, never by array position.
+function findSchedRowById(type,id){
+  const data=type==='vinyl'?vinylSchedule:planogramSchedule;
+  return data.find(x=>x&&x.id!==null&&x.id!==undefined&&String(x.id)===String(id))||null;
+}
+function openEditSchedRow(type,id){
+  const item=findSchedRowById(type,id);
+  if(!item){showToast('⚠ That entry no longer exists — reload to refresh');return;}
+  if(item.project_id&&!item.is_standalone&&projects.some(p=>p.id===item.project_id)){
+    // Project-linked rows are edited through their canonical milestones.
+    closeModal();setTab(type==='vinyl'?'vinyl':'planogram');return;
+  }
+  const isVinyl=type==='vinyl';
+  const v=x=>esc(x==null?'':String(x));
+  const d=x=>x?String(x).slice(0,10):'';
+  const idArg=esc("'"+String(item.id).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'");
+  document.getElementById('modal-root').innerHTML=`
+  <div class="modal-backdrop" onclick="closeModal()">
+    <div class="modal" style="width:520px" onclick="event.stopPropagation()">
+      <div class="modal-head">
+        <span class="modal-title">${isVinyl?'Edit vinyl job':'Edit planogram'} <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:8px;vertical-align:middle">Ad hoc</span></span>
+        <button class="modal-close" onclick="closeModal()">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field"><label>SO Number</label><input id="esr-so" value="${v(item.so)}" placeholder="e.g. SO-2026-0142" style="font-family:var(--mono)"></div>
+          <div class="field"><label>Customer</label><input id="esr-client" value="${v(item.client)}" placeholder="Client name"></div>
+          <div class="field full"><label>Project name *</label><input id="esr-name" value="${v(item.name)}" placeholder="e.g. Google Pixel Sunnyvale"></div>
+          ${isVinyl?`
+          <div class="field"><label>Decal / Partial / Full Vinyl</label>
+            <select id="esr-vinyltype">${['','Decal','Partial Vinyl','Full Vinyl'].map(t=>`<option value="${t}"${t===(item.vinylType??item.vinyl_type??'')?' selected':''}>${t||'Select...'}</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>Form factor</label><input id="esr-formfactor" value="${v(item.formFactor??item.form_factor)}" placeholder="e.g. Freestanding"></div>
+          <div class="field"><label>Vinyl date</label><input type="date" id="esr-date" value="${d(item.date)}"></div>
+          <div class="field"><label>Ship date</label><input type="date" id="esr-shipdate" value="${d('shipDate' in item?item.shipDate:item.ship_date)}"></div>
+          <div class="field"><label>Project Manager</label><input id="esr-pm" value="${v(item.pm)}" placeholder="PM name"></div>
+          `:`
+          <div class="field"><label>Machine type</label><input id="esr-machinetype" value="${v(item.machineType??item.machine_type)}" placeholder="e.g. SparkXL, V8..."></div>
+          <div class="field"><label>Planogram start</label><input type="date" id="esr-planstart" value="${d('planStart' in item?item.planStart:item.plan_start)}"></div>
+          <div class="field"><label>Planogram end</label><input type="date" id="esr-planend" value="${d('planEnd' in item?item.planEnd:item.plan_end)}"></div>
+          <div class="field"><label>Planogram date</label><input type="date" id="esr-date" value="${d(item.date)}"></div>
+          `}
+          <div class="field"><label>Status</label>
+            <select id="esr-status">
+              ${(item.status&&!STATUS_OPTS.includes(item.status)?[item.status,...STATUS_OPTS]:STATUS_OPTS).map(s=>`<option${s===(item.status||'Scheduled')?' selected':''}>${esc(s)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" style="color:var(--red);border-color:var(--red-mid)" onclick="deleteSchedRowById('${type}',${idArg})">Delete</button>
+        ${isVinyl?`<button class="btn" onclick="closeModal();setTab('vinyl')">Open Vinyl schedule</button>`:''}
+        <button class="btn" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveEditSchedRow('${type}',${idArg})">Save</button>
+      </div>
+    </div>
+  </div>`;
+}
+async function saveEditSchedRow(type,id){
+  const item=findSchedRowById(type,id);
+  if(!item){showToast('⚠ That entry no longer exists — reload to refresh');closeModal();return;}
+  const isVinyl=type==='vinyl';
+  const g=k=>document.getElementById(k)?.value;
+  const name=(g('esr-name')||'').trim();
+  if(!name){alert('Please enter a project name.');return;}
+  const updates={
+    name,
+    so:(g('esr-so')||'').trim(),
+    client:(g('esr-client')||'').trim(),
+    date:g('esr-date')||null,
+    status:g('esr-status')||'Scheduled',
+  };
+  if(isVinyl){
+    updates.vinyl_type=g('esr-vinyltype')||'';
+    updates.form_factor=(g('esr-formfactor')||'').trim();
+    updates.ship_date=g('esr-shipdate')||null;
+    updates.pm=(g('esr-pm')||'').trim();
+  } else {
+    updates.machine_type=(g('esr-machinetype')||'').trim();
+    updates.plan_start=g('esr-planstart')||null;
+    updates.plan_end=g('esr-planend')||null;
+  }
+  const{error}=await sb.from(isVinyl?'vinyl_schedule':'planogram_schedule').update({...updates,updated_at:new Date().toISOString()}).eq('id',item.id);
+  if(error){alert('Error saving: '+error.message);return;}
+  Object.assign(item,updates,isVinyl
+    ?{vinylType:updates.vinyl_type,formFactor:updates.form_factor,shipDate:updates.ship_date||'',date:updates.date||''}
+    :{machineType:updates.machine_type,planStart:updates.plan_start||'',planEnd:updates.plan_end||'',date:updates.date||''});
+  closeModal();showToast('Saved ✓');renderTab();
+}
+async function deleteSchedRowById(type,id){
+  const item=findSchedRowById(type,id);
+  if(!item){showToast('⚠ That entry no longer exists — reload to refresh');closeModal();return;}
+  if(!confirm('Delete this '+(type==='vinyl'?'vinyl job':'planogram')+' entry ("'+(item.name||'unnamed')+'")?'))return;
+  const{error}=await sb.from(type==='vinyl'?'vinyl_schedule':'planogram_schedule').delete().eq('id',item.id);
+  if(error){alert('Error deleting: '+error.message);return;}
+  const data=type==='vinyl'?vinylSchedule:planogramSchedule;
+  const at=data.indexOf(item);if(at>=0)data.splice(at,1);
+  closeModal();showToast('Removed');renderTab();
+}
 function dragStart(e,idx,type){dragSrc=idx;dragType=type;e.currentTarget.classList.add('dragging');}
 function dragOver(e){e.preventDefault();e.currentTarget.classList.add('drag-over');}
 function dragLeave(e){e.currentTarget.classList.remove('drag-over');}
@@ -9036,11 +9288,11 @@ function renderBriefing(){
   const timeStr=new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
   const allMs=milestones.map(m=>{const p=projects.find(x=>x.id===m.project_id);return{...m,projectName:p?p.name:'',so:p?p.so_number:'',client:p?p.client:''};});
   // Merge ad hoc items into briefing milestones
-  const adHocBriefMs=getAdHocAsMilestones().filter(m=>m._status!=='Complete'&&(!pmFilter||m._raw?.pm===pmFilter)).map(m=>({...m,so:m.so||'',client:m.client||''}));
+  const adHocBriefMs=getAdHocAsMilestones().filter(m=>!m._done&&(!pmFilter||m._pm===pmFilter)).map(m=>({...m,so:m.so||'',client:m.client||''}));
   const allMsBriefing=[...allMs,...adHocBriefMs];
 
   const thisWeekMs=allMsBriefing.filter(m=>m.date&&daysDiff(m.date)>=0&&daysDiff(m.date)<=6).sort((a,b)=>a.date.localeCompare(b.date));
-  const overdueMs=allMsBriefing.filter(m=>m.date&&daysDiff(m.date)<0&&isMilestoneOverdue(m)).sort((a,b)=>b.date.localeCompare(a.date));
+  const overdueMs=allMsBriefing.filter(m=>m.date&&daysDiff(m.date)<0&&isScheduleEventOverdue(m)).sort((a,b)=>b.date.localeCompare(a.date));
   const upcomingMs=allMsBriefing.filter(m=>m.date&&daysDiff(m.date)>6&&daysDiff(m.date)<=14).sort((a,b)=>a.date.localeCompare(b.date));
   const STAGES=[{label:'Readiness',startKey:'po-release',endKey:'arrival'},{label:'Production',startKey:'production-start',endKey:'production-end'},{label:'Quality / QA',startKey:'quality-start',endKey:'quality-end'},{label:'UAT',startKey:'uat',endKey:'uat'},{label:'Shipping',startKey:'shipping',endKey:'shipping'},{label:'Installation',startKey:'installation',endKey:'installation'}];
   const projSummary=filterBySales(filterByPM(activeProjects('briefing'))).map(p=>{
@@ -9050,7 +9302,7 @@ function renderBriefing(){
     return{...p,currentStage:currentStage?currentStage.label:'—',nextMs,health:h};
   });
   const DAY=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const msRow=m=>`<tr style="border-bottom:1px solid var(--gray-50)${m._adhoc?';background:var(--blue-bg)':''}"><td style="padding:6px 12px;font-weight:500;white-space:nowrap;font-size:12px">${DAY[new Date(m.date+'T00:00:00').getDay()]} ${fmt(m.date)}</td><td style="padding:6px 12px;font-size:12px">${m.projectName}${m._adhoc?' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 4px;border-radius:6px">Ad hoc</span>':''}</td><td style="padding:6px 12px;font-family:var(--mono);font-size:10px;color:var(--gray-500)">${m.so||''}</td><td style="padding:6px 12px;font-size:12px">${esc(m.label)}</td><td style="padding:6px 12px;font-size:10px;color:var(--gray-500)">${m._adhoc?'Ad hoc':getMilestoneDisplayLabel(m)}</td></tr>`;
+  const msRow=m=>`<tr style="border-bottom:1px solid var(--gray-50)${m._adhoc?';background:var(--blue-bg)':''}"><td style="padding:6px 12px;font-weight:500;white-space:nowrap;font-size:12px">${DAY[new Date(m.date+'T00:00:00').getDay()]} ${fmt(m.date)}</td><td style="padding:6px 12px;font-size:12px">${m.projectName}${m._adhoc?' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 4px;border-radius:6px">Ad hoc</span>':''}</td><td style="padding:6px 12px;font-family:var(--mono);font-size:10px;color:var(--gray-500)">${m.so||''}</td><td style="padding:6px 12px;font-size:12px">${esc(m.label)}</td><td style="padding:6px 12px;font-size:10px;color:var(--gray-500)">${m._adhoc?'Ad hoc'+(m._typeLabel?' · '+esc(m._typeLabel):''):getMilestoneDisplayLabel(m)}</td></tr>`;
   const thS='font-size:10px;color:var(--gray-500);text-transform:uppercase;letter-spacing:0.04em;padding:7px 12px;text-align:left;border-bottom:1px solid var(--gray-100);background:var(--gray-50)';
   el.innerHTML=`<div>
     <div style="background:var(--black);color:white;padding:18px 24px;border-radius:var(--radius-lg);margin-bottom:14px;display:flex;align-items:center;justify-content:space-between" class="briefing-header">
@@ -15939,9 +16191,38 @@ async function saveAdHoc(dept){
   if(error){alert('Error saving: '+error.message);return;}
   closeModal();showToast('Added and saved ✓');await loadAll();renderDeptView(dept);
 }
+// Resolves an ad hoc row from either an array index (number — the Shipping /
+// Installation schedule tables pass this) or a row id (string — the Week view
+// and the edit modal pass this, so a reload or re-sort in between can never
+// point the edit at a different row). Falls back to searching both depts by
+// id if the caller's dept is missing or stale.
+function resolveAdHocRow(dept,ref){
+  if(typeof ref==='number'){
+    const r=(adHocRows[dept]||[])[ref];
+    return r?{dept,idx:ref,r}:null;
+  }
+  const key=String(ref);
+  const order=[dept,'shipping','installation'].filter((d,i,a)=>d&&adHocRows[d]&&a.indexOf(d)===i);
+  for(const d of order){
+    const idx=adHocRows[d].findIndex(x=>x&&x.id!==null&&x.id!==undefined&&String(x.id)===key);
+    if(idx>=0)return{dept:d,idx,r:adHocRows[d][idx]};
+  }
+  return null;
+}
+// Re-render whatever is on screen after an ad hoc change (the edit can be
+// opened from the dept schedule or from the Week view).
+function rerenderAfterAdHocChange(dept){
+  if(currentTab===dept)renderDeptView(dept);
+  else renderTab();
+}
 function openEditAdHoc(dept,idx){
-  const r=adHocRows[dept][idx];
-  if(!r)return;
+  const hit=resolveAdHocRow(dept,idx);
+  if(!hit){showToast('⚠ That ad hoc entry no longer exists — reload to refresh');return;}
+  dept=hit.dept;
+  const r=hit.r;
+  // Buttons carry the row id when there is one, so Save/Delete target this
+  // exact record even if the list changes while the modal is open.
+  const refArg=(r.id!==null&&r.id!==undefined&&r.id!=='')?("'"+String(r.id).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'"):String(hit.idx);
   const isShip=dept==='shipping';
   const shipDate=r.shipDate||r.ship_date||'';
   const delivDate=r.deliveryDate||r.delivery_date||'';
@@ -15973,17 +16254,19 @@ function openEditAdHoc(dept,idx){
         </div>
       </div>
       <div class="modal-actions">
-        <button class="btn" style="color:var(--red);border-color:var(--red-mid)" onclick="removeAdHoc('${dept}',${idx});closeModal()">Delete</button>
+        <button class="btn" style="color:var(--red);border-color:var(--red-mid)" onclick="removeAdHoc('${dept}',${esc(refArg)});closeModal()">Delete</button>
         <button class="btn" onclick="closeModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="saveEditAdHoc('${dept}',${idx})">Save</button>
+        <button class="btn btn-primary" onclick="saveEditAdHoc('${dept}',${esc(refArg)})">Save</button>
       </div>
     </div>
   </div>`;
 }
 
 async function saveEditAdHoc(dept,idx){
-  const r=adHocRows[dept][idx];
-  if(!r)return;
+  const hit=resolveAdHocRow(dept,idx);
+  if(!hit){showToast('⚠ That ad hoc entry no longer exists — reload to refresh');closeModal();return;}
+  dept=hit.dept;
+  const r=hit.r;
   const isShip=dept==='shipping';
   const updates={
     name:document.getElementById('eh-name')?.value.trim()||r.name,
@@ -16005,21 +16288,27 @@ async function saveEditAdHoc(dept,idx){
     const{error}=await sb.from('adhoc_schedule').update({...updates,updated_at:new Date().toISOString()}).eq('id',r.id);
     if(error){alert('Error saving: '+error.message);return;}
   }
-  // Update local state
-  Object.assign(adHocRows[dept][idx],updates,{
-    shipDate:updates.ship_date,deliveryDate:updates.delivery_date,
-    trainingDate:updates.training_date,installDate:updates.install_date,
-  });
-  closeModal();showToast('Saved ✓');renderDeptView(dept);
+  // Update local state — only the date aliases for this dept's own fields,
+  // so the other dept's (absent) columns aren't stamped as undefined.
+  Object.assign(r,updates,isShip
+    ?{shipDate:updates.ship_date,deliveryDate:updates.delivery_date}
+    :{trainingDate:updates.training_date,installDate:updates.install_date});
+  closeModal();showToast('Saved ✓');rerenderAfterAdHocChange(dept);
 }
 
 async function removeAdHoc(dept,idx){
-  const item=adHocRows[dept][idx];
+  const hit=resolveAdHocRow(dept,idx);
+  if(!hit){showToast('⚠ That ad hoc entry no longer exists — reload to refresh');return;}
+  dept=hit.dept;
+  const item=hit.r;
   if(item?.id){
-    await sb.from('adhoc_schedule').delete().eq('id',item.id);
+    const{error}=await sb.from('adhoc_schedule').delete().eq('id',item.id);
+    if(error){showToast('⚠ Delete failed: '+error.message);return;}
   }
-  adHocRows[dept].splice(idx,1);
-  renderDeptView(dept);showToast('Removed');
+  // Re-find after the await — the array may have been reloaded meanwhile.
+  const at=adHocRows[dept].indexOf(item);
+  if(at>=0)adHocRows[dept].splice(at,1);
+  rerenderAfterAdHocChange(dept);showToast('Removed');
 }
 
 // ── SETTINGS — unified configurable-list administration framework ──────
@@ -18608,7 +18897,7 @@ function mcRender(){
       return{...m,projectName:p?.name||'',_pm:p?.pm||'',_so:m.so_tag||p?.so_number||''};
     }),...getAdHocAsMilestones()];
   const wk=(d,a,b)=>{const dd=daysDiff(d);return dd>=a&&dd<=b;};
-  const notDone=allEv.filter(e=>e._adhoc?!/complete|delivered/i.test(e._status||''):!isMilestoneDone(e));
+  const notDone=allEv.filter(e=>e._adhoc?!e._done:!isMilestoneDone(e));
   const todayEv=notDone.filter(e=>daysDiff(e.date)===0);
   const weekEv=notDone.filter(e=>wk(e.date,1,7)).sort((a,b)=>a.date.localeCompare(b.date));
   const deliveriesWk=notDone.filter(e=>(e.key==='delivery'||e.key==='shipping')&&wk(e.date,0,6)).length;
@@ -18632,7 +18921,7 @@ function mcRender(){
     const dTxt=dd===0?'TODAY':dd<0?Math.abs(dd)+'d overdue':fmt(e.date);
     return`<div class="mc-ev${crit?' mc-crit':''}">
       <span class="mc-ev-type">${e._adhoc?'Ad hoc':mcEsc(lbl)}</span>
-      <span class="mc-ev-name">${mcEsc(e.projectName||e.label)}<small>${mcEsc(e._so?'SO '+e._so:'')}${e._pm?' · PM '+mcEsc(e._pm):''}</small></span>
+      <span class="mc-ev-name">${mcEsc(e.projectName||e.label)}<small>${e._adhoc&&e._typeLabel?mcEsc(e._typeLabel)+(e._so?' · ':''):''}${mcEsc(e._so?'SO '+e._so:'')}${e._pm?' · PM '+mcEsc(e._pm):''}</small></span>
       <span class="mc-ev-date">${dTxt}</span></div>`;
   };
   const fill=(id,list,crit)=>{document.getElementById(id).innerHTML=list.length?list.map(e=>evRow(e,crit)).join(''):'<div class="mc-empty">Nothing here — all clear ✓</div>';};
@@ -18849,7 +19138,7 @@ function renderCalendar(){
   // out whenever an SA filter is active, matching how the Week view already
   // treats ad hoc rows for pmFilter.
   const act=filterBySA(filterByPM(activeProjects('week')));
-  const evs=[...milestones.filter(m=>m.date&&act.some(p=>p.id===m.project_id)).map(m=>{const p=act.find(x=>x.id===m.project_id);return{...m,projectName:p?.name||'',_pid:p?.id};}),...getAdHocAsMilestones().filter(m=>!saFilter&&(!pmFilter||m._raw?.pm===pmFilter))];
+  const evs=[...milestones.filter(m=>m.date&&act.some(p=>p.id===m.project_id)).map(m=>{const p=act.find(x=>x.id===m.project_id);return{...m,projectName:p?.name||'',_pid:p?.id};}),...getAdHocAsMilestones().filter(m=>(!saFilter||adHocOwner(m,'solutions')===saFilter)&&(!pmFilter||m._pm===pmFilter))];
   const byDay={};evs.forEach(e=>{(byDay[e.date]=byDay[e.date]||[]).push(e);});
   let cells='';
   for(let i=0;i<42;i++){
@@ -18857,9 +19146,9 @@ function renderCalendar(){
     const iso=isoD(d),list=(byDay[iso]||[]);
     const pills=list.slice(0,3).map(e=>{
       const done=!e._adhoc&&isMilestoneDone(e);
-      const lbl=getMilestoneDisplayLabel(e);
+      const lbl=e._adhoc?('Ad hoc · '+(e._typeLabel||'')):getMilestoneDisplayLabel(e);
       return `<span class="cal-pill${done?' pdone':''}" style="background:${CAL_COLOR[e.key]||'#6b6b6b'}" title="${(lbl+' — '+(e.projectName||e.label)).replace(/"/g,'&quot;')}" onclick="${e._pid?`selectedProjId='${e._pid}';ppProjId='${e._pid}';setTab('projpage')`:''}">${(e.projectName||e.label||'').replace(/</g,'&lt;')}</span>`;}).join('');
-    const more=list.length>3?`<span class="cal-more" title="${list.slice(3).map(e=>getMilestoneDisplayLabel(e)+' — '+(e.projectName||e.label)).join('\n').replace(/"/g,'&quot;')}">+${list.length-3} more</span>`:'';
+    const more=list.length>3?`<span class="cal-more" title="${list.slice(3).map(e=>(e._adhoc?('Ad hoc · '+(e._typeLabel||'')):getMilestoneDisplayLabel(e))+' — '+(e.projectName||e.label)).join('\n').replace(/"/g,'&quot;')}">+${list.length-3} more</span>`:'';
     cells+=`<div class="cal-day${d.getMonth()!==mo?' dim':''}${sameDay(d,today())?' today':''}"><div class="cal-dnum">${d.getDate()}</div>${pills}${more}</div>`;
   }
   const legend=[['Production','#7c3aed'],['QA','#d97706'],['Vinyl / Delivery','#2563eb'],['Shipping','#059669'],['Install','#db2777'],['Training','#f59e0b']].map(([l,c])=>`<span><i style="background:${c}"></i>${l}</span>`).join('');
