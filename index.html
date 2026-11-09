@@ -6970,7 +6970,17 @@ function renderWeek(){
     if(saFilter&&adHocOwner(m,'solutions')!==saFilter)return false;
     return true;
   });
-  const allMsWithAdhoc=[...allMs,...adHocMs];
+  // This Week visibility rules (this view only — the shared helper, the
+  // source schedules and every other view are unchanged):
+  //  • A standalone vinyl job's ship date never becomes a card here; only its
+  //    vinyl work date does. The ship date stays stored and visible in the
+  //    Vinyl schedule.
+  //  • Delivery dates (project milestones key 'delivery' and ad hoc delivery
+  //    dates) are hidden unless the "Delivery" department option is chosen.
+  const isVinylJobShip=m=>m._adhoc&&m._source==='vinyl_schedule'&&m._field==='ship_date';
+  const isDeliveryEv=m=>m.key==='delivery';
+  const showDelivery=weekDeptFilter==='delivery';
+  const allMsWithAdhoc=[...allMs,...adHocMs].filter(m=>!isVinylJobShip(m)&&(showDelivery||!isDeliveryEv(m)));
   const overdueMs=allMsWithAdhoc.filter(m=>m.date&&daysDiff(m.date)<0&&daysDiff(m.date)>=-14&&isScheduleEventOverdue(m));
   const overdueHtml=overdueMs.length?`<details style="margin-bottom:1rem;background:var(--red-light);border:1px solid var(--red-mid);border-radius:var(--radius);padding:0">
     <summary style="padding:8px 13px;cursor:pointer;font-size:11px;font-weight:600;color:var(--red);list-style:none;display:flex;align-items:center;justify-content:space-between">
@@ -6983,16 +6993,18 @@ function renderWeek(){
   const t=today();
   // Apply dept filter
   const filteredMsWithAdhoc=weekDeptFilter?allMsWithAdhoc.filter(m=>{
+    if(weekDeptFilter==='delivery')return isDeliveryEv(m);
     if(weekDeptFilter==='adhoc')return m._adhoc;
     if(m._adhoc){
       // Each standalone event lists the departments it belongs to (_depts):
-      // ad hoc shipping/delivery → shipping; installation/training →
-      // installation; standalone vinyl → vinyl (its ship date also →
-      // shipping); standalone planogram → planogram.
+      // ad hoc pack & ship → shipping; installation/training →
+      // installation; standalone vinyl work date → vinyl; standalone
+      // planogram → planogram. (Delivery and vinyl-job ship events were
+      // already removed above, so they can't reach these filters.)
       return (m._depts||[m._dept]).includes(weekDeptFilter);
     }
     if(weekDeptFilter==='planogram')return !!pgRoleOf(m);
-    const deptKeyMap={shipping:['shipping','delivery'],arrival:['arrival','parts-arrival'],production:['production-start','production-end','inventory-pick'],qa:['quality-start','quality-end'],uat:['uat'],vinyl:['vinyl'],installation:['training','installation']};
+    const deptKeyMap={shipping:['shipping'],arrival:['arrival','parts-arrival'],production:['production-start','production-end','inventory-pick'],qa:['quality-start','quality-end'],uat:['uat'],vinyl:['vinyl'],installation:['training','installation']};
     if(weekDeptFilter==='ui')return m.key==='other'&&/ui\s*(start|end)/i.test(m.label||'');
     return (deptKeyMap[weekDeptFilter]||[]).includes(m.key);
   }):allMsWithAdhoc;
@@ -7032,6 +7044,7 @@ function renderWeek(){
       <select style="font-family:var(--font);font-size:12px;padding:4px 9px;border:1px solid var(--gray-300);border-radius:var(--radius);background:var(--white)" onchange="weekDeptFilter=this.value;renderWeek()">
         <option value="">All milestones</option>
         <option value="shipping"${weekDeptFilter==='shipping'?' selected':''}>🚢 Shipping</option>
+        <option value="delivery"${weekDeptFilter==='delivery'?' selected':''}>🚚 Delivery</option>
         <option value="arrival"${weekDeptFilter==='arrival'?' selected':''}>📦 Arrival</option>
         <option value="production"${weekDeptFilter==='production'?' selected':''}>🏭 Production</option>
         <option value="qa"${weekDeptFilter==='qa'?' selected':''}>✅ QA</option>
