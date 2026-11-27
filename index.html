@@ -419,6 +419,18 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
   #wsr-print-area{position:absolute;left:0;top:0;width:100%}
   .wsr-no-print{display:none!important}
 }
+/* ── INTAKE — ONE SECTION PER SO ── */
+.intake-hint{font-size:10px;color:var(--gray-400);font-weight:400;text-transform:none;letter-spacing:0;}
+.intake-so{border:1px solid var(--gray-200);border-left:3px solid var(--red);border-radius:var(--radius-lg);background:var(--white);margin-bottom:10px;overflow:hidden;}
+.intake-so-head{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--gray-50);border-bottom:1px solid var(--gray-100);flex-wrap:wrap;}
+.intake-so-badge{font-size:10px;font-weight:700;color:white;background:var(--red);padding:2px 8px;border-radius:4px;white-space:nowrap;}
+.intake-so-head .iso-so{flex:1;min-width:180px;font-family:var(--mono);font-size:13px;padding:7px 10px;border:1px solid var(--gray-300);border-radius:var(--radius);}
+.intake-so-remove{font-family:var(--font);font-size:11px;padding:5px 10px;border-radius:var(--radius);border:1px solid var(--red-mid);background:white;color:var(--red);cursor:pointer;}
+.intake-so-remove:disabled{opacity:.4;cursor:not-allowed;}
+.intake-so-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 14px;padding:12px;}
+.intake-so-grid .field.full{grid-column:1/-1;}
+.intake-so-grid select,.intake-so-grid input{width:100%;}
+.intake-link{display:block;text-align:left;font-size:11px;color:var(--blue);background:none;border:none;cursor:pointer;padding:0;margin-top:2px;text-decoration:underline;font-family:var(--font);}
 /* ── OVERVIEW TILES / AT A GLANCE ── */
 .ov-tiles{grid-template-columns:repeat(6,1fr);}
 .ov-tile{text-align:left;cursor:pointer;font-family:var(--font);transition:border-color .12s,box-shadow .12s;}
@@ -1303,7 +1315,13 @@ const XL_HEADERS=['SO Number','Kiosk ID / Naming Convention','Form Factor','Quan
   'MO Release Date','PO Release Date','Parts Arrival Date','Production Start Date','Production End Date',
   'Quality Start Date','Quality End Date','Final QC Date','Vinyl / Branding Date','UAT Date',
   'Training Date','Uninstallation Date','Ship Date','Delivery Date','Installation Date',
-  'Installation Time','Technician Details','Carrier','Tracking Number'];
+  'Installation Time','Technician Details','Carrier','Tracking Number',
+  // OPTIONAL per-SO columns (added for multi-SO intake). Appended at the end so
+  // every existing column keeps its position, and optional so a workbook
+  // downloaded before they existed still imports.
+  'Vinyl Type','Locker Configuration Number','Form Factor 2','Quantity 2','Form Factor 3','Quantity 3'];
+const XL_OPTIONAL_HEADERS=['Vinyl Type','Locker Configuration Number','Form Factor 2','Quantity 2','Form Factor 3','Quantity 3'];
+const XL_EXTRA_HW=[['Form Factor 2','Quantity 2'],['Form Factor 3','Quantity 3']];
 // EXPORT-ONLY columns, appended AFTER the 32 XL_HEADERS columns.
 // Deliberately NOT part of XL_HEADERS: the importer treats every non-date
 // XL_HEADERS entry as REQUIRED, so adding PM there would reject every workbook
@@ -1465,7 +1483,7 @@ function xlParseWorkbook(arrayBuffer){
   // workbook downloaded before that is still perfectly valid — a date column
   // that isn't there simply supplies no date, exactly like a blank cell.
   // Everything else stays required, so a genuinely wrong sheet is still caught.
-  const required=XL_HEADERS.filter(h=>!XL_DATE_MAP[h]);
+  const required=XL_HEADERS.filter(h=>!XL_DATE_MAP[h]&&!XL_OPTIONAL_HEADERS.includes(h));
   const missing=required.filter(h=>!hdr.includes(h));
   if(missing.length)return{fatal:'Workbook is missing required column'+(missing.length>1?'s':'')+': '+missing.join(', ')+'. Use Download Template.'};
   const dupHdr=hdr.filter((h,i)=>h&&XL_HEADERS.includes(h)&&hdr.indexOf(h)!==i);
@@ -1588,6 +1606,26 @@ function xlBuildPlan(parsed,opts){
     // Keep the rejected line for display so the PM still sees what they typed,
     // with the quantity shown as blank rather than a number that is not a number.
     else if(ff)rec.hardwareRejected={model:ff,quantityRaw:qtyRaw};
+    // Additional hardware types for this SO (lines 2 and 3), same rules.
+    rec.extraHardware=[];
+    XL_EXTRA_HW.forEach(([fc,qc],j)=>{
+      const m=xlStr(r.cells[fc]),q=xlStr(r.cells[qc]);
+      if(!m&&!q)return;
+      if(!m){issues.push({level:'error',field:qc,msg:qc+' given with no '+fc});return;}
+      if(!ff){issues.push({level:'error',field:fc,msg:fc+' needs the first Form Factor filled in'});return;}
+      if(q!==''&&(!/^\d+$/.test(q)||Number(q)<1)){issues.push({level:'error',field:qc,msg:qc+' "'+q+'" must be a whole number of at least 1 — leave it blank for 1'});return;}
+      rec.extraHardware.push({model:m,quantity:q===''?1:Number(q),line:j+1});
+    });
+    // Vinyl type (Full / Decals / None) and Locker Configuration Number.
+    rec.attrs={};
+    const vt=xlStr(r.cells['Vinyl Type']);
+    if(vt){
+      const hit=VINYL_CHOICES.find(c=>c.toLowerCase()===vt.toLowerCase())||VINYL_LEGACY_TO_CHOICE[Object.keys(VINYL_LEGACY_TO_CHOICE).find(k=>k.toLowerCase()===vt.toLowerCase())]||(vt.toLowerCase()==='decal'?'Decals':null);
+      if(!hit||!VINYL_CHOICES.includes(hit))issues.push({level:'error',field:'Vinyl Type',msg:'Vinyl Type "'+vt+'" is not accepted. Accepted: '+VINYL_CHOICES.join(', ')});
+      else rec.attrs.vinyl_type=hit;
+    }
+    const lc=xlStr(r.cells['Locker Configuration Number']);
+    if(lc)rec.attrs.locker_config_number=lc;
     // Dates
     rec.dateTrace=[];
     Object.entries(XL_DATE_MAP).forEach(([col,def])=>{
@@ -1644,6 +1682,32 @@ function xlSOHasData(projectId,so){
     ||soDetails.some(d=>d.project_id===projectId&&d.so_tag===so)
     ||hardwareLineItems.some(h=>h.project_id===projectId&&h.so_tag===so);
 }
+// Hardware line N (0 = primary) of an SO, in sort order.
+function xlHardwareLine(projectId,so,n){
+  const rows=hardwareLineItems.filter(h=>h.project_id===projectId&&h.so_tag===so).sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
+  const h=rows[n];return h?{id:h.id,model:h.model||'',quantity:Number(h.quantity||1),row:h}:null;
+}
+// Writes hardware lines 2+ and the per-SO attributes for one SO. Shared by
+// create and update so both paths store them identically.
+async function xlWriteSOExtras(proj,r){
+  for(const x of(r.extraHardware||[])){
+    const cur=xlHardwareLine(proj.id,r.so,x.line);
+    if(cur){
+      if(cur.model===x.model&&cur.quantity===x.quantity)continue;
+      const{error}=await sb.from('hardware_line_items').update({model:x.model,quantity:x.quantity,hardware_type:guessHardwareType(x.model)}).eq('id',cur.id);
+      if(error)throw new Error('hardware line '+(x.line+1)+' — '+error.message);
+      Object.assign(cur.row,{model:x.model,quantity:x.quantity});
+    } else {
+      const{data,error}=await sb.from('hardware_line_items').insert({project_id:proj.id,so_tag:r.so,model:x.model,quantity:x.quantity,hardware_type:guessHardwareType(x.model),sort_order:x.line}).select().single();
+      if(error)throw new Error('hardware line '+(x.line+1)+' — '+error.message);
+      if(data)hardwareLineItems.push(data);
+    }
+  }
+  if(r.attrs&&Object.keys(r.attrs).length){
+    const res=await soAttrsSave(proj.id,{[r.so]:r.attrs});
+    if(res.error)throw new Error('vinyl type / locker configuration number — '+res.error.message);
+  }
+}
 function xlPrimaryHardware(projectId,so){
   const rows=hardwareLineItems
     .filter(h=>h.project_id===projectId&&h.so_tag===so)
@@ -1670,6 +1734,9 @@ function xlExportRowForSO(proj,so){
   const hw=xlPrimaryHardware(proj.id,so);
   cell['Form Factor']=hw?hw.model:'';
   cell['Quantity']=hw?hw.quantity:'';
+  XL_EXTRA_HW.forEach(([fc,qc],j)=>{const x=xlHardwareLine(proj.id,so,j+1);cell[fc]=x?x.model:'';cell[qc]=x?x.quantity:'';});
+  cell['Vinyl Type']=soAttr(proj.id,so,'vinyl_type');
+  cell['Locker Configuration Number']=soAttr(proj.id,so,'locker_config_number');
   // Dates: canonical milestones by project_id + key + so_tag. Written as
   // YYYY-MM-DD text so the value that comes back is byte-identical — no
   // locale, serial or display-format round-trip risk.
@@ -1690,6 +1757,16 @@ function xlDiffExistingSO(proj,so,rec){
   Object.entries(rec.dates).forEach(([key,d])=>{
     const cur=resolveMsDateForSO(proj.id,key,so);
     if((cur||'')!==d.date)out.push({field:'date:'+key,label:d.col,current:cur?fmt(cur):'—',incoming:fmt(d.date)});
+  });
+  Object.entries(rec.attrs||{}).forEach(([field,val])=>{
+    const cur=soAttr(proj.id,so,field);
+    if(cur!==val)out.push({field:'attr:'+field,label:field==='vinyl_type'?'Vinyl type':'Locker configuration #',current:cur||'—',incoming:val});
+  });
+  (rec.extraHardware||[]).forEach(x=>{
+    const cur=xlHardwareLine(proj.id,so,x.line);
+    const curHw=cur?cur.quantity+'× '+cur.model:'';
+    const inHw=x.quantity+'× '+x.model;
+    if(curHw!==inHw)out.push({field:'hardware'+(x.line+1),label:'Hardware line '+(x.line+1),current:curHw||'—',incoming:inHw});
   });
   if(rec.hardware){
     // Compare against the PRIMARY hardware line — the single line the importer
@@ -1810,6 +1887,13 @@ async function xlExecutePlan(plan,decisions){
     proj.id,null,plan.rows.length+' rows');
   msoReset(proj.id);
   await loadAll();
+  // A project CREATED by the import gets the standard client deliverables
+  // with default dates, same as manual intake. Existing projects are left alone
+  // (their PM can regenerate from PM Tasks).
+  if(res.projectCreated){
+    const dr=await generateDefaultDeliverables(proj.id);
+    res.deliverables=dr;
+  }
   return res;
 }
 // The milestone shape a NEW SO on this project will get. Identical logic to
@@ -1893,6 +1977,7 @@ async function xlCreateSO(proj,r,skeleton){
     if(error)throw new Error('hardware — '+error.message);
     if(data)hardwareLineItems.push(data); out.hw=1;
   }
+  await xlWriteSOExtras(proj,r);
   return out;
 }
 // Update an SO that already exists. Only fields the workbook actually supplied
@@ -1946,7 +2031,7 @@ async function xlApplyToExistingSO(proj,r,skeleton){
     Object.assign(m,patch);
   }
   if(r.hardware){
-    const hw=hardwareLineItems.find(h=>h.project_id===proj.id&&h.so_tag===r.so);
+    const hw=xlHardwareLine(proj.id,r.so,0)?.row;
     if(hw){
       const{error}=await sb.from('hardware_line_items').update({model:r.hardware.model,quantity:r.hardware.quantity}).eq('id',hw.id);
       if(error)throw new Error('hardware — '+error.message);
@@ -1957,6 +2042,7 @@ async function xlApplyToExistingSO(proj,r,skeleton){
       if(data)hardwareLineItems.push(data);
     }
   }
+  await xlWriteSOExtras(proj,r);
 }
 
 
@@ -2173,7 +2259,7 @@ async function xlBuildWorkbook(proj){
   // Derived from XL_HEADERS so adding a date column can never leave a group
   // banner sitting over the wrong column.
   const GROUPS=[['SO / HARDWARE','SO Number'],['SITE / POWER / IT','Site Address'],['SITE CONTACT','POC Name'],
-    ['SCHEDULE — MILESTONE DATES','MO Release Date'],['INSTALLATION / SHIPPING','Installation Time']]
+    ['SCHEDULE — MILESTONE DATES','MO Release Date'],['INSTALLATION / SHIPPING','Installation Time'],['SO DETAILS (OPTIONAL)','Vinyl Type']]
     .map(([t,h])=>[t,XL_HEADERS.indexOf(h)+1]).filter(([,c])=>c>0);
   GROUPS.forEach(([t,col])=>{const c=ws.getCell(9,col);c.value=t;c.font={name:'DM Sans',size:9,bold:true,color:{argb:RED}};});
   XL_HEADERS.forEach((h,i)=>{
@@ -2221,6 +2307,7 @@ async function xlBuildWorkbook(proj){
     ws.getCell(r,7).dataValidation=list(v.plug_type);
     ws.getCell(r,9).dataValidation=list(v.primary_connectivity);
     ws.getCell(r,10).dataValidation=list(v.backup_connectivity);
+    ws.getCell(r,XL_HEADERS.indexOf('Vinyl Type')+1).dataValidation=list(VINYL_CHOICES);
   }
   if(!populated)ws.getCell(5,11).dataValidation=list(TEMPLATES.map(t=>t.name));
   ws.views=[{state:'frozen',ySplit:10}];
@@ -6704,6 +6791,8 @@ function soSummaryCard(proj,so,opts={}){
       ${kv('Kiosk ID',val(f('naming_convention')))}
       ${kv('Address',val(f('address')))}
       ${kv('Hardware',hw?esc(hw)+(qty?` <span style="color:var(--gray-500);font-weight:400">(${qty} units)</span>`:''):'<span class="so-sum-nc">No hardware lines</span>')}
+      ${kv('Locker config #',(()=>{const c=soLockerConfig(proj,so);return c?`<span style="font-family:var(--mono)">${esc(c)}</span>`:`<span class="so-sum-nc">${NOT_PROVIDED}</span>`;})())}
+      ${kv('Vinyl',(()=>{const vt=soVinylType(proj,so);return vt?esc(vt):`<span class="so-sum-nc">${NOT_PROVIDED}</span>`;})())}
       ${kv('Power',power||`<span class="so-sum-nc">${NOT_CONFIGURED_SO}</span>`)}
       ${kv('Connectivity',conn&&conn!==NOT_CONFIGURED_SO?esc(conn):`<span class="so-sum-nc">${NOT_CONFIGURED_SO}</span>`)}
       ${det?.carrier||det?.tracking_number?kv('Shipping',esc([det.carrier,det.tracking_number?'#'+det.tracking_number:''].filter(Boolean).join(' '))):''}
@@ -6722,8 +6811,10 @@ function soSummaryCard(proj,so,opts={}){
 // Summary mode (≤ SO_CARD_MAX SOs, or not split yet): one card per SO.
 // Detail mode: the selected SO's card only.
 function soSummarySection(proj,projMs){
-  if(!proj||!isMultiSOProject(proj))return'';
+  if(!proj)return'';
   const list=getSOList(proj);
+  if(!list.length)return'';
+  if(list.length===1)return`<div class="so-sum-grid single">${soSummaryCard(proj,list[0],{active:true})}</div>`;
   const split=msoActive(proj,projMs);
   if(split&&!msoIsSummary(proj)){
     const sel=msoSelectedSO(proj);
@@ -9541,6 +9632,282 @@ function renderBriefing(){
   </div>`;
 }
 
+// ══════════════ PER-SO ATTRIBUTES (vinyl type, locker configuration #) ══════════════
+// so_details has no column for the vinyl selection or the Locker
+// Configuration Number, and this file never alters the database schema. Both
+// values are therefore persisted in the existing project_sections table — the
+// same key/value table that already carries non-note data such as
+// 'gendoc_state' — as ONE JSON row per project:
+//   section_key 'so_attributes', content {"<SO>":{"vinyl_type":"Full","locker_config_number":"LC-1042"}, …}
+// Keys are the SO number, so each SO's values are stored and read separately.
+// Every write re-reads the row first and merges only the SOs being changed, so
+// saving SO A can never overwrite SO B. A project with no SO number yet
+// (Pre-SO) stores under the empty key ''.
+const SO_ATTR_KEY='so_attributes';
+const VINYL_CHOICES=['Full','Decals','None'];
+// Vinyl schedule rows keep their existing vocabulary (Decal / Partial Vinyl /
+// Full Vinyl), so the Vinyl schedule and print planning keep working unchanged.
+const VINYL_CHOICE_TO_LEGACY={Full:'Full Vinyl',Decals:'Decal'};
+const VINYL_LEGACY_TO_CHOICE={'Full Vinyl':'Full','Decal':'Decals','Partial Vinyl':'Partial Vinyl (legacy)'};
+function soAttrsAll(pid){
+  const raw=globalSections[pid]?.[SO_ATTR_KEY];
+  if(!raw)return{};
+  try{const o=JSON.parse(raw);return o&&typeof o==='object'?o:{};}catch(e){return{};}
+}
+function soAttr(pid,so,field){
+  const all=soAttrsAll(pid);
+  const v=all[so||'']?.[field];
+  if(v!=null&&v!=='')return String(v);
+  // A single-SO project created before it had an SO number stored under ''.
+  const proj=projects.find(p=>p.id===pid);
+  if(so&&proj&&!isMultiSOProject(proj)){const w=all['']?.[field];if(w!=null&&w!=='')return String(w);}
+  return'';
+}
+// patchBySO: {SO:{field:value}} — '' or null removes that field for that SO.
+async function soAttrsSave(pid,patchBySO){
+  const{data:rows,error:readErr}=await sb.from('project_sections').select('id,content').eq('project_id',pid).eq('section_key',SO_ATTR_KEY);
+  if(readErr)return{error:readErr};
+  const row=(rows||[])[0];
+  let cur={};try{cur=JSON.parse(row?.content||'{}')||{};}catch(e){cur={};}
+  Object.entries(patchBySO).forEach(([so,p])=>{
+    const next=Object.assign({},cur[so]||{});
+    Object.entries(p||{}).forEach(([k,v])=>{const s=v==null?'':String(v).trim();if(s)next[k]=s;else delete next[k];});
+    if(Object.keys(next).length)cur[so]=next;else delete cur[so];
+  });
+  const content=JSON.stringify(cur);
+  const res=row
+    ?await sb.from('project_sections').update({content,updated_by:currentUserName,updated_at:new Date().toISOString()}).eq('id',row.id)
+    :await sb.from('project_sections').insert({project_id:pid,section_key:SO_ATTR_KEY,content,updated_by:currentUserName});
+  if(res.error)return{error:res.error};
+  (globalSections[pid]=globalSections[pid]||{})[SO_ATTR_KEY]=content;
+  return{ok:true};
+}
+// The vinyl selection for one SO: the intake / SO-config value first; else,
+// for older projects, that SO's own Vinyl schedule row; else (single-SO only)
+// the legacy project field. Never another SO's value.
+function soVinylType(proj,so){
+  if(!proj)return'';
+  const v=soAttr(proj.id,so,'vinyl_type');
+  if(v)return v;
+  const row=(vinylSchedule||[]).find(r=>r.project_id===proj.id&&r.id&&(r.so||'')===(so||'')&&r.vinyl_type);
+  if(row)return VINYL_LEGACY_TO_CHOICE[row.vinyl_type]||row.vinyl_type;
+  if(!isMultiSOProject(proj)&&proj.vinyl_type)return VINYL_LEGACY_TO_CHOICE[proj.vinyl_type]||proj.vinyl_type;
+  return'';
+}
+function soLockerConfig(proj,so){return proj?soAttr(proj.id,so,'locker_config_number'):'';}
+const NOT_PROVIDED='Not provided';
+
+// ══════════════ NEW PROJECT INTAKE — ONE SECTION PER SALES ORDER ══════════════
+// Project-wide fields (name, end client, CP, PM, SDM, SA, Sales, AM, shared
+// contacts, schedule, notes) stay at the top. Everything that differs by SO —
+// the fields the rest of the app already treats as SO-specific (so_details,
+// hardware_line_items.so_tag, vinyl_schedule.so) plus vinyl type and the
+// Locker Configuration Number — lives in a repeatable SO section.
+const INTAKE_SO_FIELDS=[
+  // [data key, so_details column]
+  ['address','address'],['naming','naming_convention'],['voltage','voltage'],['plug','plug_type'],
+  ['power','power_requirements'],['connPri','primary_connectivity'],['connBak','backup_connectivity'],
+  ['pocName','poc_name'],['pocEmail','poc_email'],['pocPhone','poc_phone'],
+];
+let intakeSOState=null;          // survives re-renders (template apply, tab switch)
+function intakeBlankSO(){return{so:'',hw:[{model:'',quantity:1}],address:'',naming:'',vinyl:'',lockerCfg:'',voltage:'',plug:'',power:'',connPri:'',connBak:'',pocName:'',pocEmail:'',pocPhone:''};}
+function intakeSelHtml(cls,val,opts,placeholder){
+  return`<select class="${cls}">${[`<option value="">${placeholder||'Select...'}</option>`].concat(opts.map(o=>`<option${o===val?' selected':''}>${esc(o)}</option>`)).join('')}</select>`;
+}
+function intakeSOBlockHtml(i,d,count){
+  const f=(cls,label,val,ph,mono)=>`<div class="field"><label>${label}</label><input class="${cls}" value="${esc(val||'')}" placeholder="${esc(ph||'')}"${mono?' style="font-family:var(--mono)"':''}></div>`;
+  return`<div class="intake-so" data-i="${i}">
+    <div class="intake-so-head">
+      <span class="intake-so-badge">SO ${i+1}</span>
+      <input class="iso-so" value="${esc(d.so)}" placeholder="Sales order number, e.g. S22880" aria-label="Sales order number">
+      <button type="button" class="intake-so-remove" onclick="intakeRemoveSO(this)" ${count<=1?'disabled title="A project keeps at least one SO section"':'title="Remove this SO"'}>Remove SO</button>
+    </div>
+    <div class="intake-so-grid">
+      <div class="field full"><label>Hardware <span class="intake-hint">— one row per hardware type, each with its own quantity</span></label>
+        <div class="intake-hw-rows">${(d.hw&&d.hw.length?d.hw:[{model:'',quantity:1}]).map((h,j)=>intakeHwRowHtml(j,h.model,h.quantity)).join('')}</div>
+        <button type="button" class="intake-link" onclick="intakeAddHwRow(this)">+ Add another hardware type</button>
+      </div>
+      ${f('iso-address','Delivery location / address',d.address,'e.g. 53200 Grand River Ave, New Hudson, MI 48165')}
+      ${f('iso-naming','Naming convention / kiosk ID',d.naming,'e.g. BCBS-SL-01',true)}
+      <div class="field"><label>Vinyl type</label>${intakeSelHtml('iso-vinyl',d.vinyl,VINYL_CHOICES)}</div>
+      ${f('iso-locker','Locker Configuration Number',d.lockerCfg,'Exactly as provided, e.g. LC-1042',true)}
+      <div class="field"><label>Voltage</label>${intakeSelHtml('iso-voltage',d.voltage,PROJECT_CONFIG_OPTIONS.voltage)}</div>
+      <div class="field"><label>Plug type</label>${intakeSelHtml('iso-plug',d.plug,PROJECT_CONFIG_OPTIONS.plug_type)}</div>
+      ${f('iso-power','Power requirements',d.power,'e.g. 15A dedicated circuit')}
+      <div class="field"><label>Primary connectivity</label>${intakeSelHtml('iso-connPri',d.connPri,PROJECT_CONFIG_OPTIONS.connectivity)}</div>
+      <div class="field"><label>Backup connectivity</label>${intakeSelHtml('iso-connBak',d.connBak,PROJECT_CONFIG_OPTIONS.connectivity)}</div>
+      ${f('iso-pocName','Site contact name',d.pocName,'On-site POC')}
+      ${f('iso-pocEmail','Site contact email',d.pocEmail,'name@client.com')}
+      ${f('iso-pocPhone','Site contact phone',d.pocPhone,'+1-555-555-0100')}
+    </div>
+  </div>`;
+}
+function intakeSOSectionsHtml(){
+  const list=intakeSOState&&intakeSOState.length?intakeSOState:[intakeBlankSO()];
+  return`<div class="intake-section-lbl">Sales orders <span class="intake-hint">— each SO keeps its own hardware, location, naming, vinyl, configuration number and site details</span></div>
+    <div id="i-so-list" style="grid-column:1/-1">${list.map((d,i)=>intakeSOBlockHtml(i,d,list.length)).join('')}</div>
+    <div style="grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button type="button" class="btn" onclick="intakeAddSO()">+ Add another SO</button>
+      <span id="i-so-hint" class="intake-hint" style="display:none">Not required yet for a Pre-SO project — add the SO number once a contract exists.</span>
+    </div>`;
+}
+function intakeReadSOSections(){
+  return[...document.querySelectorAll('#i-so-list .intake-so')].map(el=>{
+    const q=c=>(el.querySelector('.'+c)?.value||'').trim();
+    const hw=[...el.querySelectorAll('.intake-hw-row')].map(row=>({model:row.querySelector('select')?.value||'',quantity:parseInt(row.querySelector('input[type="number"]')?.value)||1}));
+    return{so:xlNormSO(q('iso-so')),hw,address:q('iso-address'),naming:q('iso-naming'),vinyl:q('iso-vinyl'),lockerCfg:q('iso-locker'),
+      voltage:q('iso-voltage'),plug:q('iso-plug'),power:q('iso-power'),connPri:q('iso-connPri'),connBak:q('iso-connBak'),
+      pocName:q('iso-pocName'),pocEmail:q('iso-pocEmail'),pocPhone:q('iso-pocPhone')};
+  });
+}
+function intakeRerenderSOs(list){
+  intakeSOState=list;
+  const c=document.getElementById('i-so-list');if(!c)return;
+  c.innerHTML=list.map((d,i)=>intakeSOBlockHtml(i,d,list.length)).join('');
+}
+function intakeAddSO(){const list=intakeReadSOSections();list.push(intakeBlankSO());intakeRerenderSOs(list);}
+function intakeRemoveSO(btn){
+  const el=btn.closest('.intake-so');const list=intakeReadSOSections();
+  if(list.length<=1)return;
+  const i=+el.dataset.i;
+  const d=list[i];
+  const hasData=d&&(d.so||d.address||d.naming||d.lockerCfg||d.hw.some(h=>h.model));
+  if(hasData&&!confirm('Remove '+(d.so?'SO '+d.so:'this SO section')+' and everything entered for it?'))return;
+  list.splice(i,1);intakeRerenderSOs(list);
+}
+function intakeSOHasData(d){return!!(d.so||d.address||d.naming||d.vinyl||d.lockerCfg||d.voltage||d.plug||d.power||d.connPri||d.connBak||d.pocName||d.pocEmail||d.pocPhone||d.hw.some(h=>h.model));}
+
+// ══════════════ STANDARD CLIENT DELIVERABLES — DEFAULT DUE DATES ══════════════
+// The standard list is the app's own: the deliverable rows on the kickoff
+// deck's Client Deliverables and Next Steps slides (ROW_LABELS_16 ∪
+// ROW_LABELS_19), identified by their stable doc_key and named with the
+// existing PM_TASK_DOC_KEYS labels. They are ordinary pm_tasks rows, so they
+// show and edit in PM Tasks and flow into the deck exactly as before.
+//   Site surveys (Facility, IT): planned ship date − 10 days. On a multi-SO
+//     project they are site deliverables — one per SO, from that SO's schedule.
+//   Branding Guidelines: kickoff + 7 days.
+//   Everything else: midpoint of kickoff and planned ship.
+// Kickoff = the kickoff milestone, else the first dated milestone; planned
+// ship = the Pack & ship milestone, else the last dated milestone. Not enough
+// dates → the due date is left blank. The project-wide (shared) schedule is
+// the untagged milestones; on a project split by SO it is every SO's
+// milestones together — earliest kickoff, earliest shipment.
+// The date each default was last set to is remembered (project_sections
+// 'deliverable_defaults'), so regenerating never overwrites a date a PM has
+// changed and never creates a second copy of a deliverable.
+const DELIV_DEFAULTS_KEY='deliverable_defaults';
+const DELIV_SITE_KEYS=['facility_survey','it_survey'];
+function standardClientDeliverables(){
+  const out=[],seen=new Set();
+  [...ROW_LABELS_19,...ROW_LABELS_16].forEach(row=>{
+    const key=Object.keys(DOC_KEY_ROW_LABELS).find(k=>DOC_KEY_ROW_LABELS[k].some(l=>normLabel(l)===normLabel(row)));
+    if(!key||seen.has(key))return;seen.add(key);
+    out.push({docKey:key,label:(PM_TASK_DOC_KEYS.find(k=>k[0]===key)||[key,row])[1]});
+  });
+  return out;
+}
+function delivIso(d){return d.toISOString().slice(0,10);}
+function delivAdd(iso,days){const d=new Date(iso+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return delivIso(d);}
+function delivSchedule(proj,so){
+  const all=milestones.filter(m=>m.project_id===proj.id);
+  const tagged=all.filter(m=>m.so_tag&&String(m.so_tag).trim());
+  let ms;
+  if(so)ms=tagged.length?tagged.filter(m=>m.so_tag===so):all;      // unsplit: the shared schedule is this SO's schedule
+  else ms=all.filter(m=>!(m.so_tag&&String(m.so_tag).trim())).length?all.filter(m=>!(m.so_tag&&String(m.so_tag).trim())):all;
+  const dated=ms.filter(m=>!m.not_applicable&&kdIsoDate(m.date)).map(m=>({key:m.key,d:kdIsoDate(m.date)}));
+  const sorted=dated.map(x=>x.d).sort();
+  const pick=(key,agg)=>{const v=dated.filter(x=>x.key===key).map(x=>x.d).sort();return v.length?(agg==='max'?v[v.length-1]:v[0]):'';};
+  const kickoff=pick('kickoff')||sorted[0]||'';
+  const ship=pick('shipping')||sorted[sorted.length-1]||'';
+  return{kickoff,ship,kickoffSource:pick('kickoff')?'kickoff':(sorted[0]?'first dated milestone':''),shipSource:pick('shipping')?'pack & ship':(sorted.length?'last dated milestone':'')};
+}
+function delivDefaultDate(docKey,sch){
+  if(DELIV_SITE_KEYS.includes(docKey))return sch.ship?delivAdd(sch.ship,-10):'';
+  if(docKey==='branding_guidelines')return sch.kickoff?delivAdd(sch.kickoff,7):'';
+  if(!sch.kickoff||!sch.ship)return'';
+  const a=new Date(sch.kickoff+'T00:00:00Z').getTime(),b=new Date(sch.ship+'T00:00:00Z').getTime();
+  return delivIso(new Date(a+Math.floor((b-a)/86400000/2)*86400000));
+}
+// Generates (or refreshes) the standard deliverables for one project.
+// Returns counts; never throws for one bad row without reporting it.
+async function generateDefaultDeliverables(pid){
+  const proj=projects.find(p=>p.id===pid);if(!proj)return{error:'Project not found'};
+  const[tRes,sRes]=await Promise.all([
+    sb.from('pm_tasks').select('*').eq('project_id',pid),
+    sb.from('project_sections').select('id,content').eq('project_id',pid).eq('section_key',DELIV_DEFAULTS_KEY),
+  ]);
+  if(tRes.error)return{error:'Could not read PM Tasks: '+tRes.error.message};
+  if(sRes.error)return{error:'Could not read deliverable defaults: '+sRes.error.message};
+  const tasks=tRes.data||[];
+  const autoRow=(sRes.data||[])[0];
+  let auto={};try{auto=JSON.parse(autoRow?.content||'{}')||{};}catch(e){auto={};}
+  const soList=getSOList(proj);
+  const perSite=soList.length>1;
+  const targets=[];
+  standardClientDeliverables().forEach(d=>{
+    if(perSite&&DELIV_SITE_KEYS.includes(d.docKey))soList.forEach(so=>targets.push({...d,so}));
+    else targets.push({...d,so:''});
+  });
+  const r={created:0,updated:0,preserved:0,blank:0,failed:[]};
+  let order=tasks.length;
+  for(const t of targets){
+    const sch=delivSchedule(proj,t.so);
+    const date=delivDefaultDate(t.docKey,sch);
+    if(!date)r.blank++;
+    const k=t.docKey+'|'+t.so;
+    const labels=(DOC_KEY_ROW_LABELS[t.docKey]||[]).concat([t.label]).map(normLabel);
+    let existing=tasks.find(x=>x.doc_key===t.docKey&&(x.so_tag||'')===t.so);
+    // A matching task that pre-dates doc keys (same name, untagged) is the
+    // same deliverable — reuse it instead of adding a duplicate.
+    if(!existing&&!t.so)existing=tasks.find(x=>!x.doc_key&&!x.so_tag&&labels.includes(normLabel(x.label)));
+    if(!existing){
+      const payload={project_id:pid,label:t.label+(t.so?' — '+t.so:''),due_date:date||null,status:'Not Started',doc_key:t.docKey,include_in_report:true,sort_order:order++};
+      if(t.so)payload.so_tag=t.so;
+      const{data,error}=await sb.from('pm_tasks').insert(payload).select().single();
+      if(error){r.failed.push(t.label+(t.so?' ('+t.so+')':'')+': '+error.message);continue;}
+      if(data)tasks.push(data);
+      auto[k]=date||'';r.created++;continue;
+    }
+    const cur=existing.due_date||'';
+    const closed=['Done','N/A','Cancelled'].includes(existing.status);
+    // Manually changed = it has a date that is not the date this generator
+    // last set. That date is the PM's, and is never overwritten.
+    const manual=cur&&(!(k in auto)||auto[k]!==cur);
+    if(manual||closed){r.preserved++;continue;}
+    if(cur!==(date||'')){
+      const{error}=await sb.from('pm_tasks').update({due_date:date||null}).eq('id',existing.id);
+      if(error){r.failed.push(t.label+': '+error.message);continue;}
+      existing.due_date=date||null;r.updated++;
+    }
+    auto[k]=date||'';
+  }
+  const content=JSON.stringify(auto);
+  const sv=autoRow
+    ?await sb.from('project_sections').update({content,updated_by:currentUserName,updated_at:new Date().toISOString()}).eq('id',autoRow.id)
+    :await sb.from('project_sections').insert({project_id:pid,section_key:DELIV_DEFAULTS_KEY,content,updated_by:currentUserName});
+  if(sv.error)r.failed.push('Could not record the default dates (regenerating may treat them as manual): '+sv.error.message);
+  else (globalSections[pid]=globalSections[pid]||{})[DELIV_DEFAULTS_KEY]=content;
+  if(typeof ppData!=='undefined'&&ppData&&typeof ppProjId!=='undefined'&&ppProjId===pid)ppData.pmtasks=tasks.slice().sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
+  return r;
+}
+function delivResultText(r){
+  if(r.error)return'⚠ '+r.error;
+  const parts=[];
+  if(r.created)parts.push(r.created+' created');
+  if(r.updated)parts.push(r.updated+' re-dated');
+  if(r.preserved)parts.push(r.preserved+' kept (edited by PM or closed)');
+  if(r.blank)parts.push(r.blank+' left blank — not enough schedule dates');
+  return'Client deliverables: '+(parts.join(' · ')||'already up to date')+(r.failed.length?' · ⚠ '+r.failed.length+' failed':'');
+}
+async function ppRegenDeliverables(){
+  if(!ppProjId)return;
+  if(!confirm('Set default due dates for the standard client deliverables?\n\nMissing deliverables are added. Dates you have changed by hand, and deliverables marked Done / N/A / Cancelled, are kept as they are.'))return;
+  const r=await generateDefaultDeliverables(ppProjId);
+  if(r.failed&&r.failed.length)alert('Some deliverables could not be saved:\n• '+r.failed.join('\n• '));
+  showToast(delivResultText(r),5000);
+  if(currentTab==='projpage')renderProjPageBody(ppProjId);
+}
+
 // ── INTAKE ─────────────────────────────────────────────────
 // New Project intake builds real, per-type hardware_line_items rows directly
 // (see saveIntake) instead of one combined product_type string + one overall
@@ -9563,19 +9930,18 @@ function intakeHwRowHtml(idx,type,qty){
 // stage (Part 1 #3) — Pre-SO projects aren't forced to enter one yet.
 function intakeUpdateSOHint(){
   const isPreSO=document.getElementById('i-lifecycle')?.value==='pre-so';
-  const mark=document.getElementById('i-so-required-mark');
   const hint=document.getElementById('i-so-hint');
-  if(mark)mark.style.display=isPreSO?'none':'';
   if(hint)hint.style.display=isPreSO?'':'none';
 }
-function intakeAddHwRow(){
-  const c=document.getElementById('i-hw-rows');
+// Hardware rows live inside each SO section; add/remove act on that section only.
+function intakeAddHwRow(btn){
+  const c=btn?.closest('.intake-so')?.querySelector('.intake-hw-rows');
   if(!c)return;
   c.insertAdjacentHTML('beforeend',intakeHwRowHtml(c.children.length,'',1));
 }
 function intakeRemoveHwRow(btn){
-  const rows=document.getElementById('i-hw-rows');
   const row=btn.closest('.intake-hw-row');
+  const rows=row?.parentElement;
   // Always leave at least one row so the field never disappears entirely —
   // clear it instead of removing the last one.
   if(rows&&rows.children.length<=1){
@@ -9585,17 +9951,10 @@ function intakeRemoveHwRow(btn){
   }
   row.remove();
 }
-// Reads the current state of the #i-hw-rows rows into [{model,quantity}],
-// skipping rows where no hardware type was chosen.
-function intakeReadHwRows(){
-  return[...document.querySelectorAll('#i-hw-rows .intake-hw-row')].map(row=>{
-    const model=row.querySelector('select')?.value||'';
-    const quantity=parseInt(row.querySelector('input[type="number"]')?.value)||1;
-    return{model,quantity};
-  }).filter(r=>r.model);
-}
 function renderIntake(){
   const el=document.getElementById('tab-intake');
+  // Keep whatever SO sections are already filled in across a re-render.
+  if(document.getElementById('i-so-list'))intakeSOState=intakeReadSOSections();
   el.innerHTML=`<div class="section"><div class="section-head"><div class="section-title">New project intake</div><div style="display:flex;align-items:center;gap:7px"><span class="section-meta">Fill in below, or bulk-load the SOs from a spreadsheet</span>${xlImportButtons(null)}</div></div>
     <div class="intake-body"><div class="intake-grid">
       <div class="intake-section-lbl">Project information</div>
@@ -9606,15 +9965,8 @@ function renderIntake(){
           <option value="pre-so">Pre-Contract / Pre-SO (no SO yet)</option>
         </select>
       </div>
-      <div class="field"><label>Sales order (SO) number <span id="i-so-required-mark">*</span></label><input id="i-so" placeholder="e.g. SO-2026-0142" style="font-family:var(--mono)"><div id="i-so-hint" style="font-size:10px;color:var(--gray-400);margin-top:3px;display:none">Not required yet for a Pre-SO project — add it once a contract/SO exists.</div></div>
       <div class="field"><label>End Client *</label><input id="i-client" placeholder="End client name"></div>
       <div class="field"><label>Channel Partner (CP)</label><input id="i-cp" placeholder="e.g. Direct, TD Synnex..."></div>
-      <div class="field full"><label>Hardware <span style="font-size:10px;color:var(--gray-400);font-weight:400">— add one row per distinct hardware type, each with its own quantity (e.g. 1× SparkXL + 2× Add-on Locker)</span></label>
-        <div id="i-hw-rows">${intakeHwRowHtml(0,'',1)}</div>
-        <button type="button" onclick="intakeAddHwRow()" style="font-size:11px;color:var(--blue);background:none;border:none;cursor:pointer;padding:0;margin-top:2px;text-decoration:underline;font-family:var(--font)">+ Add another hardware type</button>
-      </div>
-      <div class="field"><label>Delivery location</label><input id="i-loc" placeholder="City, Province, Country"></div>
-      <div class="field full"><label>Naming convention</label><input id="i-naming" placeholder="e.g. GPIX-B2B-SUN-CA-ENC" style="font-family:var(--mono)"></div>
       <div class="field"><label>Project Manager</label>
         <select id="i-pm" style="font-family:var(--font);font-size:13px;padding:9px 12px;border:1px solid var(--gray-300);border-radius:var(--radius);background:var(--white);color:var(--black);width:100%">
           <option value="">Select PM...</option>
@@ -9626,7 +9978,8 @@ function renderIntake(){
       <div class="field"><label>Engagement</label><select id="i-engagement">${engagementOptionsHtml('')}</select></div>
       <div class="field"><label>Sales</label><input id="i-sales" list="i-sales-list" placeholder="Sales contact"><datalist id="i-sales-list">${getSalesList().map(s=>`<option>${s}</option>`).join('')}</datalist></div>
       <div class="field"><label>Account Manager</label><input id="i-am" list="i-am-list" placeholder="Account Manager name"><datalist id="i-am-list">${getAMList().map(a=>`<option>${a}</option>`).join('')}</datalist></div>
-      <div class="field"><label>Vinyl type</label><select id="i-vinyl-type"><option value="">Select...</option><option>Decal</option><option>Partial Vinyl</option><option>Full Vinyl</option></select></div>
+
+      ${intakeSOSectionsHtml()}
 
       <div class="intake-section-lbl">Key milestone dates</div>
       ${selectedTemplate&&selectedTemplate!=='blank'?`<div style="grid-column:1/-1;background:var(--blue-bg);border:1px solid var(--blue);border-radius:var(--radius);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;font-size:12px"><span>📐 Template: <strong>${TEMPLATES.find(t=>t.id===selectedTemplate)?.name}</strong> — enter start date then click Apply</span><button class="btn btn-primary" style="font-size:11px;padding:4px 12px" onclick="applyTemplateToIntake()">Apply template dates</button></div>`:`<div style="grid-column:1/-1;font-size:11px;color:var(--gray-500)">💡 Tip: pick a template first from the <button onclick="setTab('templates')" style="background:none;border:none;cursor:pointer;color:var(--blue);font-size:11px;text-decoration:underline;font-family:var(--font)">Templates tab</button> to auto-fill dates.</div>`}
@@ -9717,12 +10070,26 @@ function renderIntake(){
   </div>`;
 }
 async function saveIntake(){
-  const name=document.getElementById('i-name').value.trim();const so=document.getElementById('i-so').value.trim();const client=document.getElementById('i-client').value.trim();
+  const name=document.getElementById('i-name').value.trim();const client=document.getElementById('i-client').value.trim();
   const lifecycleStage=document.getElementById('i-lifecycle')?.value==='pre-so'?'pre-so':'delivery';
-  // Part 1 #3: a Pre-SO project is explicitly allowed to exist without an SO
-  // number yet — only Delivery-stage projects still require one, preserving
-  // today's behavior for the normal (non-Solutions) intake path.
-  if(!name||!client||(lifecycleStage==='delivery'&&!so)){alert(lifecycleStage==='pre-so'?'Please fill in project name and client.':'Please fill in project name, SO number, and client.');return;}
+  // Every SO section is read in one pass. Sections left completely empty are
+  // ignored; anything else must carry its own SO number (except a single
+  // section on a Pre-SO project, which may not have one yet).
+  const soSections=intakeReadSOSections().filter(intakeSOHasData);
+  const soErrs=[];
+  const soNums=soSections.map(d=>d.so).filter(Boolean);
+  soSections.forEach((d,i)=>{
+    if(/[,;]/.test(d.so))soErrs.push('SO section '+(i+1)+': enter one SO number per section ("'+d.so+'").');
+    if(!d.so&&(lifecycleStage==='delivery'||soSections.length>1))soErrs.push('SO section '+(i+1)+' has details but no SO number.');
+    if(d.pocEmail&&!xlEmailOk(d.pocEmail))soErrs.push('SO section '+(i+1)+': "'+d.pocEmail+'" is not a valid email.');
+  });
+  const dupSO=soNums.filter((x,i)=>soNums.indexOf(x)!==i);
+  if(dupSO.length)soErrs.push('Duplicate SO number: '+[...new Set(dupSO)].join(', ')+'. Each SO gets one section.');
+  if(!name||!client||(lifecycleStage==='delivery'&&!soNums.length)){alert(lifecycleStage==='pre-so'?'Please fill in project name and client.':'Please fill in project name, client, and at least one SO number.');return;}
+  if(soErrs.length){alert('Please fix the SO sections:\n• '+soErrs.join('\n• '));return;}
+  const so=soNums.join(', ');
+  const singleSection=soSections.length<=1;
+  const first=soSections[0]||intakeBlankSO();
   // Keep each section's notes separate (so they can be shown individually on the Project Page)
   const isIMACTemplate=selectedTemplate==='imac';
   // For IMAC: combine from/to addresses and naming into the standard fields
@@ -9730,8 +10097,8 @@ async function saveIntake(){
   const addrTo=document.getElementById('i-addr-to')?.value.trim()||'';
   const namingFrom=document.getElementById('i-naming-from')?.value.trim()||'';
   const namingTo=document.getElementById('i-naming-to')?.value.trim()||'';
-  const imacAddress=isIMACTemplate&&(addrFrom||addrTo)?`From: ${addrFrom||'—'} → To: ${addrTo||'—'}`:document.getElementById('i-loc')?.value||'';
-  const imacNaming=isIMACTemplate&&(namingFrom||namingTo)?`${namingFrom||'—'} → ${namingTo||'—'}`:document.getElementById('i-naming')?.value.trim()||null;
+  const imacAddress=isIMACTemplate&&(addrFrom||addrTo)?`From: ${addrFrom||'—'} → To: ${addrTo||'—'}`:'';
+  const imacNaming=isIMACTemplate&&(namingFrom||namingTo)?`${namingFrom||'—'} → ${namingTo||'—'}`:'';
   const noteSections={
     readiness:document.getElementById('i-notes-readiness')?.value.trim()||'',
     production:document.getElementById('i-notes-production')?.value.trim()||'',
@@ -9748,7 +10115,9 @@ async function saveIntake(){
   const sales=document.getElementById('i-sales')?.value.trim()||'';
   const accountManager=document.getElementById('i-am')?.value.trim()||'';
   const channelPartner=document.getElementById('i-cp')?.value.trim()||'';
-  const vinylType=document.getElementById('i-vinyl-type').value;
+  // Legacy project-level vinyl_type is only written for a single-SO project
+  // (the Vinyl schedule reads it first); a multi-SO project keeps it per SO.
+  const vinylType=singleSection?(VINYL_CHOICE_TO_LEGACY[first.vinyl]||null):null;
   const formFactor='';
   // Read the repeatable hardware rows (see intakeReadHwRows). product_type/
   // quantity on the project row are still populated too — a plain-text
@@ -9756,17 +10125,48 @@ async function saveIntake(){
   // the canonical resolver — but the real, unambiguous source of truth is
   // the hardware_line_items rows inserted below, one per type at its own
   // explicit quantity (no guessing: the user entered each quantity directly).
-  const hwRows=intakeReadHwRows();
-  const productType=hwRows.map(r=>r.model).join(', ');
-  const totalQty=hwRows.reduce((s,r)=>s+r.quantity,0)||null;
-  const{data:proj,error}=await sb.from('projects').insert({name,so_number:so,client,channel_partner:channelPartner,product_type:productType,quantity:totalQty,location:imacAddress||document.getElementById('i-loc')?.value||'',notes:generalNotes,naming_convention:imacNaming||document.getElementById('i-naming')?.value.trim()||null,status:'active',lifecycle_stage:lifecycleStage,changed_by:currentUserName,pm,sdm,solutions,engagement,sales,account_manager:accountManager,vinyl_type:vinylType,form_factor:formFactor}).select().single();
+  const hwBySO=soSections.map(d=>({so:d.so,rows:d.hw.filter(h=>h.model)}));
+  const allHw=hwBySO.flatMap(x=>x.rows);
+  const productType=[...new Set(allHw.map(r=>r.model))].join(', ');
+  const totalQty=allHw.reduce((s,r)=>s+r.quantity,0)||null;
+  // A single SO keeps the legacy project-level location/naming snapshot as
+  // before; a multi-SO project leaves them blank so nothing can borrow one
+  // site's values for another (so_details below is the source of truth).
+  const legacyLoc=imacAddress||(singleSection?first.address:'')||'';
+  const legacyNaming=imacNaming||(singleSection?first.naming:'')||null;
+  const{data:proj,error}=await sb.from('projects').insert({name,so_number:so,client,channel_partner:channelPartner,product_type:productType,quantity:totalQty,location:legacyLoc,notes:generalNotes,naming_convention:legacyNaming,status:'active',lifecycle_stage:lifecycleStage,changed_by:currentUserName,pm,sdm,solutions,engagement,sales,account_manager:accountManager,vinyl_type:vinylType,form_factor:formFactor}).select().single();
   if(error){alert('Error: '+error.message);return;}
-  if(hwRows.length){
-    const hwInserts=hwRows.map((r,i)=>({project_id:proj.id,so_tag:null,model:r.model,quantity:r.quantity,hardware_type:guessHardwareType(r.model),migration_review:false,sort_order:i,created_by:currentUserName}));
+  const saveProblems=[];
+  // Hardware — one hardware_line_items row per type, tagged with ITS SO.
+  const hwInserts=[];
+  hwBySO.forEach(x=>x.rows.forEach(r=>hwInserts.push({project_id:proj.id,so_tag:x.so||null,model:r.model,quantity:r.quantity,hardware_type:guessHardwareType(r.model),migration_review:false,sort_order:hwInserts.length,created_by:currentUserName})));
+  if(hwInserts.length){
     const{data:hwData,error:hwErr}=await sb.from('hardware_line_items').insert(hwInserts).select();
-    if(hwErr)console.warn('hardware_line_items insert error (intake)',hwErr);
+    if(hwErr){console.warn('hardware_line_items insert error (intake)',hwErr);saveProblems.push('Hardware: '+hwErr.message);}
     else if(hwData)hardwareLineItems.push(...hwData);
   }
+  // SO configuration — one so_details row per SO (the existing per-SO store).
+  for(const d of soSections){
+    const cfg={};INTAKE_SO_FIELDS.forEach(([k,col])=>{if(d[k])cfg[col]=d[k];});
+    if(!d.so){
+      // Pre-SO project with no SO number yet: the shared-config fields go on
+      // the project record (single-site legacy columns); site-contact fields
+      // have no project-level column, so they are reported, not dropped silently.
+      const projCfg={};SO_OVERRIDE_CONFIG_FIELDS.forEach(f=>{if(cfg[f])projCfg[f]=cfg[f];});
+      if(Object.keys(projCfg).length){const{error}=await sb.from('projects').update(projCfg).eq('id',proj.id);if(error)saveProblems.push('Site details: '+error.message);else Object.assign(proj,projCfg);}
+      if(cfg.poc_name||cfg.poc_email||cfg.poc_phone)saveProblems.push('Site contact was not saved — it is stored per SO, and this Pre-SO project has no SO number yet. Add it once the SO exists.');
+      continue;
+    }
+    if(!Object.keys(cfg).length)continue;
+    const{data,error}=await sb.from('so_details').insert({project_id:proj.id,so_tag:d.so,...cfg}).select().single();
+    if(error){saveProblems.push('SO '+d.so+' configuration: '+error.message);continue;}
+    if(data)soDetails.push(data);
+    if(singleSection&&typeof syncSingleSOFieldsToProject==='function'){try{await syncSingleSOFieldsToProject(proj.id,d.so,cfg);}catch(e){}}
+  }
+  // Vinyl type + Locker Configuration Number, per SO (see SO_ATTR_KEY).
+  const attrPatch={};
+  soSections.forEach(d=>{if(d.vinyl||d.lockerCfg)attrPatch[d.so||'']={vinyl_type:d.vinyl,locker_config_number:d.lockerCfg};});
+  if(Object.keys(attrPatch).length){const r=await soAttrsSave(proj.id,attrPatch);if(r.error)saveProblems.push('Vinyl type / Locker Configuration Number: '+r.error.message);}
   // Save each section's notes individually into project_sections so they can be shown
   // separately on the Project Page (instead of being merged into one untraceable blob)
   const sectionKeyMap={readiness:'notes_readiness',production:'notes_production',ui:'notes_ui',quality:'notes_quality',shipping:'notes_shipping',install:'notes_install'};
@@ -9848,12 +10248,13 @@ async function saveIntake(){
   await logActivity('created project',name,so,proj.id,null,client);
   // Auto-create vinyl_schedule row — one per SO if multiple
   const vinylDate=document.getElementById('i-vinyl')?.value;
-  if(vinylDate||vinylType){
-    const vinylRows=soList.length>1
-      ?soList.map((soTag,i)=>({project_id:proj.id,name:name+' ('+soTag+')',so:soTag,client,date:vinylDate||null,vinyl_type:vinylType||null,pm:pm||null,status:'Scheduled',priority:i,is_standalone:false}))
-      :[{project_id:proj.id,name,so,client,date:vinylDate||null,vinyl_type:vinylType||null,pm:pm||null,status:'Scheduled',priority:0,is_standalone:false}];
-    await sb.from('vinyl_schedule').insert(vinylRows);
-  }
+  // One Vinyl schedule row per SO that needs vinyl, carrying THAT SO's type
+  // (mapped to the schedule's existing vocabulary). "None" means no vinyl
+  // work for that SO, so no schedule row is created for it.
+  const vinylRows=soSections.filter(d=>d.vinyl!=='None'&&(VINYL_CHOICE_TO_LEGACY[d.vinyl]||vinylDate)).map((d,i)=>({
+    project_id:proj.id,name:soSections.length>1&&d.so?name+' ('+d.so+')':name,so:d.so||so,client,date:vinylDate||null,
+    vinyl_type:VINYL_CHOICE_TO_LEGACY[d.vinyl]||null,pm:pm||null,status:'Scheduled',priority:i,is_standalone:false}));
+  if(vinylRows.length){const{error}=await sb.from('vinyl_schedule').insert(vinylRows);if(error)saveProblems.push('Vinyl schedule: '+error.message);}
   // Auto-create planogram_schedule row if planogram dates were entered
   const planStartDate=document.getElementById('i-plan-start')?.value;
   const planEndDate=document.getElementById('i-plan-end')?.value;
@@ -9865,12 +10266,20 @@ async function saveIntake(){
       status:'Scheduled',priority:0,is_standalone:false
     });
   }
-  selectedProjId=proj.id;
-  const toastMsg=soList.length>1?'"'+name+'" added · milestones auto-split across '+soList.length+' SOs ✓':'"'+name+'" added ✓';
-  showToast(toastMsg);
-  await loadAll();setTab('glance');
+  selectedProjId=proj.id;ovRememberProj(proj.id);
+  await loadAll();
+  // Standard client deliverables with default due dates, from the schedule
+  // just saved (per SO for site surveys on a multi-SO project).
+  const dr=await generateDefaultDeliverables(proj.id);
+  if(dr.error)saveProblems.push(dr.error);
+  if(dr.failed&&dr.failed.length)saveProblems.push(...dr.failed);
+  intakeSOState=null;
+  const toastMsg=(soList.length>1?'"'+name+'" added · '+soList.length+' SOs, each with its own details ✓':'"'+name+'" added ✓')+(dr.created?' · '+dr.created+' client deliverables dated':'');
+  showToast(toastMsg,4000);
+  if(saveProblems.length)alert('The project was created, but some details were not saved:\n• '+saveProblems.join('\n• ')+'\n\nNothing above was saved — re-enter it on the Project Page.');
+  setTab('overview');
 }
-function clearIntake(){document.querySelectorAll('#tab-intake input,#tab-intake select,#tab-intake textarea').forEach(e=>{e.value='';});const hwc=document.getElementById('i-hw-rows');if(hwc)hwc.innerHTML=intakeHwRowHtml(0,'',1);}
+function clearIntake(){document.querySelectorAll('#tab-intake input,#tab-intake select,#tab-intake textarea').forEach(e=>{e.value='';});intakeRerenderSOs([intakeBlankSO()]);const lc=document.getElementById('i-lifecycle');if(lc)lc.value='delivery';intakeUpdateSOHint();}
 
 // ── CANONICAL PROJECT CONFIGURATION ─────────────────────────
 const PROJECT_CONFIG_OPTIONS={
@@ -10383,6 +10792,8 @@ async function removeSOFromProject(projId,soTag){
     if(ppProjId===projId)renderProjPageBody();
     return;
   }
+  // Drop this SO's vinyl type / configuration number too (other SOs untouched).
+  if(soAttrsAll(projId)[soTag]){const ar=await soAttrsSave(projId,{[soTag]:{vinyl_type:'',locker_config_number:''}});if(ar.error)console.warn('so attribute cleanup failed',ar.error);}
   await logActivity('removed SO from project',soTag,soTag,projId,null,null);
   showToast('SO '+soTag+' removed ✓');
   await loadAll();
@@ -12616,7 +13027,7 @@ function renderProjPageBody(){
       <div class="pp-card" id="pp-section-tasks">
         <div class="pp-card-head">
           <span class="pp-card-title">PM Tasks</span>
-          <span style="font-size:10px;color:var(--gray-400)">Checklist with due dates</span>
+          <span style="display:flex;align-items:center;gap:6px"><span style="font-size:10px;color:var(--gray-400)">Checklist with due dates</span><button onclick="ppRegenDeliverables()" title="Add any missing standard client deliverables and set their default due dates from the schedule. Dates you changed by hand are kept." style="font-size:10px;padding:2px 8px;border-radius:10px;border:1px solid var(--gray-300);background:white;cursor:pointer;font-family:var(--font)">↻ Default deliverable dates</button></span>
         </div>
         <div style="overflow-x:auto">
         <table style="width:100%;border-collapse:collapse;min-width:300px">
@@ -12931,6 +13342,9 @@ function openSOConfigModal(projId,so){
       ${socHead('Site')}
       ${socFld('soc-address','Installation Address',saved?.address||'','e.g. 100 Main St, Toronto ON')}
       ${socFld('soc-naming','Naming Convention / Kiosk ID',saved?.naming_convention||'','e.g. KIOSK-TOR-01')}
+      ${socHead('Vinyl & locker configuration')}
+      ${socSel('soc-vinyl','Vinyl type',soAttr(projId,so,'vinyl_type'),VINYL_CHOICES)}
+      ${socFld('soc-locker','Locker Configuration Number',soAttr(projId,so,'locker_config_number'),'Exactly as provided')}
       ${socHead('Power')}
       ${socSel('soc-voltage','Voltage',saved?.voltage||'',PROJECT_CONFIG_OPTIONS.voltage)}
       ${socSel('soc-plug','Plug Type',saved?.plug_type||'',PROJECT_CONFIG_OPTIONS.plug_type)}
@@ -13013,8 +13427,14 @@ async function saveSOConfig(projId,so){
     install_time:n(v('soc-install-time')),technician_details:n(v('soc-tech')),
     carrier:n(v('soc-carrier')),tracking_number:n(v('soc-tracking')),
   };
+  // Vinyl type + Locker Configuration Number for THIS SO only.
+  if(document.getElementById('soc-vinyl')){
+    const ar=await soAttrsSave(projId,{[so]:{vinyl_type:v('soc-vinyl'),locker_config_number:v('soc-locker')}});
+    if(ar.error){showToast('⚠ Vinyl type / configuration number not saved: '+ar.error.message,5000);return;}
+  }
   if(existing){
-    await sb.from('so_details').update({...updates,updated_at:new Date().toISOString()}).eq('id',existing.id);
+    const{error:upErr}=await sb.from('so_details').update({...updates,updated_at:new Date().toISOString()}).eq('id',existing.id);
+    if(upErr){showToast('⚠ Save failed: '+upErr.message,5000);return;}
     Object.assign(existing,updates);
   } else {
     // A NEW so_details row starts empty for SO-specific configuration on a
@@ -14543,6 +14963,10 @@ async function buildProjectDocPackage(projId,soTag=''){
         peripherals:periphs.join(', '),
       }),
       phases:sched?sched.phases:null,sharedSchedule:!!sched?.shared,
+      // SO-specific intake values, each read for THIS SO only.
+      vinyl:soVinylType(proj,so),lockerCfg:soLockerConfig(proj,so),
+      address:so?soConfigText(proj,so,'address'):(proj.address||proj.location||''),
+      naming:so?soConfigText(proj,so,'naming_convention'):(proj.naming_convention||''),
     };
   });
 
@@ -14573,8 +14997,21 @@ async function buildProjectDocPackage(projId,soTag=''){
   // include_in_report lets a PM keep an internal-only task in pm_tasks
   // without it ever reaching a client document. Date display follows
   // displayScheduledValue: no TBC/"To Be Confirmed" next to Done, N/A, or Cancelled.
-  const deliverables=(pmTasks||[])
-    .filter(t=>t.include_in_report!==false)
+  // An SO-scoped deck reads only project-wide deliverables plus that SO's own
+  // (e.g. its site surveys). A combined deck shows one row per deliverable:
+  // where each SO has its own copy, the earliest due date is the one shown.
+  const scopedTasks=(pmTasks||[]).filter(t=>t.include_in_report!==false&&(!effectiveSO||!t.so_tag||t.so_tag===effectiveSO));
+  const collapsedTasks=effectiveSO?scopedTasks:(()=>{
+    const keep=[],bySoKey={};
+    scopedTasks.forEach(t=>{
+      if(!t.so_tag||!t.doc_key){keep.push(t);return;}
+      const cur=bySoKey[t.doc_key];
+      if(!cur||(t.due_date&&(!cur.due_date||t.due_date<cur.due_date)))bySoKey[t.doc_key]=t;
+    });
+    Object.values(bySoKey).forEach(t=>{if(!keep.some(k=>k.doc_key===t.doc_key))keep.push(t);});
+    return keep;
+  })();
+  const deliverables=collapsedTasks
     .map(t=>({
       label:t.label||'',
       dueDate:displayScheduledValue({value:t.due_date?fmtFull(t.due_date):'',status:t.status,required:false}),
@@ -15253,7 +15690,7 @@ function kdFillSummarySlide(pristine,pkg,sum,TBC){
   const hwLine1=hw.length?hw.map(h=>`${h.quantity||1} × ${h.model||TBC}`).join('; '):TBC;
   const screens=[...new Set(hw.map(h=>String(h.screenSize||'').trim()).filter(Boolean))];
   const hwLine2=screens.length?screens.join('; ')+' screen':TBC;
-  const power=[sc.voltage,sc.plugType].filter(Boolean).join(', ')||TBC;
+  const power=[sc.voltage,sc.plugType].filter(v=>v&&v!==NOT_CONFIGURED_SO).join(', ')||TBC;
   const periphs=sc.peripherals?sc.peripherals.split(',').map(s=>s.trim()):[];
   xml=replaceAllRuns(xml,'1 × Gen 5 High Density Locker (96 Compartments)',hwLine1);
   xml=replaceAllRuns(xml,'15” Screen',hwLine2);
@@ -15281,7 +15718,13 @@ function kdFillSummarySlide(pristine,pkg,sum,TBC){
   // their headings, so each SO's page shows its own values even when the
   // stored template no longer carries the sample text.
   const hwBox=kdFindUnderHeading(xml,'HARDWARE');
-  if(hwBox&&hwBox.date)xml=kdReplaceOnce(xml,hwBox.date,kdSetShapeLines(hwBox.date,[hwLine1,hwLine2,power]));
+  // Locker Configuration Number sits with this SO's hardware, exactly as entered.
+  if(hwBox&&hwBox.date)xml=kdReplaceOnce(xml,hwBox.date,kdSetShapeLines(hwBox.date,[hwLine1,hwLine2,power,'Locker configuration #: '+(sum.lockerCfg||NOT_PROVIDED)]));
+  const brBox=kdFindUnderHeading(xml,'BRANDING');
+  if(brBox&&brBox.date)xml=kdReplaceOnce(xml,brBox.date,kdSetShapeLines(brBox.date,['Vinyl: '+(sum.vinyl||NOT_PROVIDED)]));
+  const dpBox=kdFindUnderHeading(xml,'DEPLOYMENT');
+  const nc=v=>(!v||v===NOT_CONFIGURED_SO)?NOT_PROVIDED:v;
+  if(dpBox&&dpBox.date)xml=kdReplaceOnce(xml,dpBox.date,kdSetShapeLines(dpBox.date,[sc.deploymentType||TBC,'Location: '+nc(sum.address),'Kiosk ID: '+nc(sum.naming)].concat(sc.deploymentNotes?[sc.deploymentNotes]:[])));
   const cnBox=kdFindUnderHeading(xml,'CONNECTIVITY & HOSTING');
   if(cnBox&&cnBox.date)xml=kdReplaceOnce(xml,cnBox.date,kdSetShapeLines(cnBox.date,[sc.connectivity||TBC,sc.hosting||TBC]));
   // Anchored: the SO badge (red box under the title) always shows THIS page's
@@ -15317,6 +15760,49 @@ async function kdPopulateSummarySlides(zip,pkg,TBC){
   return sums.length;
 }
 
+
+// ── Client Deliverables (slide 16) / Next Steps (slide 19): anchored fill ──
+// The placeholder pass ('{ date }' / 'PENDING') only works on the pristine
+// template. This pass finds each deliverable by its row label instead, so the
+// due dates and statuses land even when the stored template's sample text has
+// changed. Slide 16 is laid out as shapes in rows; slide 19 is a table.
+function kdDeliverableCells(label,deliverables,TBC){
+  const match=matchDeliverablesForRow(label,deliverables)[0];
+  return{date:match?(match.dueDate||''):TBC,status:match?String(match.status||'').toUpperCase():'PENDING'};
+}
+function kdFillDeliverableRowsShapes(xml,labels,deliverables,TBC){
+  labels.forEach(label=>{
+    const all=kdSps(xml).map(sp=>({sp,t:kdSpText(sp),o:kdSpOff(sp)})).filter(x=>x.o);
+    const lab=all.find(x=>normLabel(x.t)===normLabel(label));
+    if(!lab)return;
+    const row=all.filter(x=>x!==lab&&x.o.x>lab.o.x+200000&&Math.abs(x.o.y-lab.o.y)<=140000&&x.t).sort((a,b)=>a.o.x-b.o.x);
+    const v=kdDeliverableCells(label,deliverables,TBC);
+    if(row[0])xml=kdReplaceOnce(xml,row[0].sp,kdSetShapeLines(row[0].sp,[v.date]));
+    const st=row.find((x,i)=>i>0&&/^[A-Z /]+$/.test(x.t));
+    if(st){const fresh=kdSps(xml).find(sp=>sp===st.sp);if(fresh)xml=kdReplaceOnce(xml,st.sp,kdSetShapeLines(st.sp,[v.status]));}
+  });
+  return xml;
+}
+function kdSetCellText(tc,text){
+  let first=true;
+  const out=tc.replace(/<a:t>[^<]*<\/a:t>/g,()=>{const r=first?'<a:t>'+docxEsc(text)+'</a:t>':'<a:t></a:t>';first=false;return r;});
+  if(!first)return out;
+  return tc.replace(/<a:p>(<a:pPr[^>]*\/>)?/,m=>m+'<a:r><a:rPr lang="en-US" dirty="0"/><a:t>'+docxEsc(text)+'</a:t></a:r>');
+}
+function kdFillDeliverableRowsTable(xml,labels,deliverables,TBC){
+  return xml.replace(/<a:tr\b[^>]*>[\s\S]*?<\/a:tr>/g,tr=>{
+    const tcs=tr.match(/<a:tc\b[\s\S]*?<\/a:tc>/g)||[];
+    if(tcs.length<3)return tr;
+    const lbl=kdXmlDecode((tcs[0].match(/<a:t>[^<]*<\/a:t>/g)||[]).map(t=>t.slice(5,-6)).join(''));
+    const label=labels.find(l=>normLabel(l)===normLabel(lbl));
+    if(!label)return tr;
+    const v=kdDeliverableCells(label,deliverables,TBC);
+    let out=tr;
+    out=out.replace(tcs[1],kdSetCellText(tcs[1],v.date));
+    out=out.replace(tcs[2],kdSetCellText(tcs[2],v.status));
+    return out;
+  });
+}
 async function generateKickoffDeckFromTemplate(projId,soTag=''){
   const pkg=await buildProjectDocPackage(projId,soTag);
   if(!pkg){showToast('⚠ Project not found');return;}
@@ -15371,6 +15857,7 @@ async function generateKickoffDeckFromTemplate(projId,soTag=''){
       let r=replaceNextRun(xml,dateCursor,'{ date }',match?match.dueDate:TBC);xml=r.xml;dateCursor=r.cursor;
       r=replaceNextRun(xml,statusCursor,'PENDING',match?match.status.toUpperCase():'PENDING');xml=r.xml;statusCursor=r.cursor;
     });
+    xml=kdFillDeliverableRowsShapes(xml,ROW_LABELS_16,pkg.deliverables,TBC);
     setSlide(16,xml);
 
     // Slide 17 — Timeline (+ a Key Project Dates page with the full
@@ -15388,6 +15875,7 @@ async function generateKickoffDeckFromTemplate(projId,soTag=''){
       let r=replaceNextRun(xml,dateCursor19,'{ date }',match?match.dueDate:TBC);xml=r.xml;dateCursor19=r.cursor;
       r=replaceNextRun(xml,statusCursor19,'PENDING',match?match.status.toUpperCase():'PENDING');xml=r.xml;statusCursor19=r.cursor;
     });
+    xml=kdFillDeliverableRowsTable(xml,ROW_LABELS_19,pkg.deliverables,TBC);
     setSlide(19,xml);
 
     // Slide 20 — Closing / PM contact
