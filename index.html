@@ -31,6 +31,8 @@ body{font-family:var(--font);background:var(--gray-50);color:var(--black);min-he
 .nav-item.active{background:#1e1e1e;color:white;}
 .nav-item-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;}
 .nav-sep{height:1px;background:#1e1e1e;margin:4px 0;}
+.nav-more-label{display:none;}
+.nav-group-label{color:#5c5c5c;}
 @media(min-width:1000px){
   /* ── PERSISTENT SIDEBAR (desktop) ──────────────────────────
      This reuses the exact same #nav-dropdown element/buttons that already
@@ -48,6 +50,7 @@ body{font-family:var(--font);background:var(--gray-50);color:var(--black);min-he
   body.sidebar-collapsed .nav-group-label{opacity:0;height:0;padding:0;overflow:hidden;margin:0}
   #nav-more{display:block!important} /* "More" section stays permanently expanded in sidebar mode — no reason to hide items behind a second click when there's room */
   #nav-more-toggle{display:none}
+  .nav-more-label{display:block!important}
   .page-body{margin-left:220px!important;transition:margin-left .15s ease}
   body.sidebar-collapsed .page-body{margin-left:56px!important}
   body.production-view-active .page-body{width:calc(100% - 220px)!important;margin-left:220px!important}
@@ -416,6 +419,39 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
   #wsr-print-area{position:absolute;left:0;top:0;width:100%}
   .wsr-no-print{display:none!important}
 }
+/* ── OVERVIEW TILES / AT A GLANCE ── */
+.ov-tiles{grid-template-columns:repeat(6,1fr);}
+.ov-tile{text-align:left;cursor:pointer;font-family:var(--font);transition:border-color .12s,box-shadow .12s;}
+.ov-tile:hover{border-color:var(--gray-300);box-shadow:0 2px 8px rgba(0,0,0,.05);}
+.ov-tile:focus-visible{outline:2px solid var(--red);outline-offset:2px;}
+.ov-glance{display:flex;flex-wrap:wrap;gap:6px;padding:9px 16px;border-bottom:1px solid var(--gray-100);}
+.ov-chip{font-size:11px;font-weight:600;padding:3px 10px;border-radius:12px;white-space:nowrap;}
+.ov-od-row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-bottom:1px solid var(--gray-50);font-size:12px;cursor:pointer;flex-wrap:wrap;}
+.ov-od-row:hover{background:var(--gray-50);}
+/* ── PER-SO PROJECT SUMMARY ── */
+.so-sum-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px;padding:12px 16px;border-bottom:1px solid var(--gray-100);}
+.so-sum-grid.single{grid-template-columns:1fr;}
+.so-sum-card{background:var(--white);border:1px solid var(--gray-200);border-left:3px solid var(--red);border-radius:var(--radius-lg);overflow:hidden;display:flex;flex-direction:column;}
+.so-sum-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;background:var(--gray-50);border-bottom:1px solid var(--gray-100);}
+.so-sum-badge{font-family:var(--mono);font-size:11px;font-weight:700;color:white;background:var(--red);padding:2px 8px;border-radius:4px;}
+.so-sum-title{font-size:12px;font-weight:600;}
+.so-sum-shared{margin-left:auto;font-size:11px;color:var(--gray-500);}
+.so-sum-body{padding:8px 12px;display:flex;flex-direction:column;gap:3px;}
+.so-sum-kv{display:grid;grid-template-columns:92px 1fr;gap:8px;font-size:11.5px;}
+.so-sum-kv span{color:var(--gray-500);}
+.so-sum-kv b{font-weight:500;color:var(--black);word-break:break-word;}
+.so-sum-nc{color:#a16207;font-weight:400;font-style:italic;}
+.so-sum-dates{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 12px;border-top:1px solid var(--gray-100);}
+.so-sum-dates div{display:flex;flex-direction:column;font-size:11px;}
+.so-sum-dates span{color:var(--gray-500);font-size:10px;}
+.so-sum-dates b{font-family:var(--mono);font-weight:500;font-size:11px;}
+.so-sum-dates .so-sum-note{grid-column:1/-1;font-size:10.5px;color:#a16207;}
+.so-sum-actions{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid var(--gray-100);margin-top:auto;}
+.so-sum-actions button{font-family:var(--font);font-size:11px;padding:4px 10px;border-radius:var(--radius);border:1px solid var(--gray-300);background:white;cursor:pointer;}
+.so-sum-actions button:hover{border-color:var(--black);}
+@media(max-width:900px){.ov-tiles{grid-template-columns:repeat(3,1fr);}}
+@media(max-width:520px){.ov-tiles{grid-template-columns:repeat(2,1fr);}.so-sum-grid{grid-template-columns:1fr;padding:10px;}.so-sum-dates{grid-template-columns:repeat(2,1fr);}}
+@media(max-width:600px){.page-header .logo-btn img{max-width:84px;height:auto}.header-right{min-width:0}.page-body [style*="margin-left:auto"]{flex-wrap:wrap}#global-search{width:110px!important}.hdate,.user-name{display:none}.header-inner{padding:0 .6rem;gap:.4rem}.page-body{padding:1rem .75rem 3rem}.page-body select{max-width:100%;min-width:0!important}}
 </style>
 </head>
 <body>
@@ -455,13 +491,18 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
         </button>
         <div class="nav-dropdown" id="nav-dropdown">
           <div class="nav-group-label">Daily</div>
+          <button class="nav-item" id="ni-overview" onclick="setTab('overview')"><span class="nav-item-dot" style="background:#C8102E"></span>🏠 Project overview</button>
           <button class="nav-item" id="ni-glance" onclick="setTab('glance')"><span class="nav-item-dot" style="background:#6b6b6b"></span>At a glance</button>
-          <button class="nav-item" id="ni-todos" onclick="setTab('todos')"><span class="nav-item-dot" style="background:#d97706"></span>📝 My To-Dos</button>
-          <button class="nav-item" id="ni-overview" onclick="setTab('overview')"><span class="nav-item-dot" style="background:#6b6b6b"></span>Project overview</button>
-          <button class="nav-item" id="ni-projpage" onclick="setTab('projpage')"><span class="nav-item-dot" style="background:#6b6b6b"></span>Project page</button>
           <button class="nav-item" id="ni-week" onclick="setTab('week')"><span class="nav-item-dot" style="background:#6b6b6b"></span>This week</button>
+          <button class="nav-item" id="ni-todos" onclick="setTab('todos')"><span class="nav-item-dot" style="background:#d97706"></span>📝 My To-Dos</button>
           <button class="nav-item" id="ni-readiness" onclick="setTab('readiness')"><span class="nav-item-dot" style="background:#ef4444"></span>🚨 Readiness</button>
+          <div class="nav-sep"></div>
+          <div class="nav-group-label">Planning</div>
+          <button class="nav-item" id="ni-projpage" onclick="setTab('projpage')"><span class="nav-item-dot" style="background:#6b6b6b"></span>Project page</button>
+          <button class="nav-item" id="ni-pipeline" onclick="setTab('pipeline')"><span class="nav-item-dot" style="background:#e22f4a"></span>Pipeline</button>
           <button class="nav-item" id="ni-capacity" onclick="setTab('capacity')"><span class="nav-item-dot" style="background:#7c3aed"></span>📊 Capacity</button>
+          <button class="nav-item" id="ni-calendar" onclick="setTab('calendar')"><span class="nav-item-dot" style="background:#059669"></span>📆 Calendar</button>
+          <button class="nav-item" id="ni-customeroverview" onclick="setTab('customeroverview')"><span class="nav-item-dot" style="background:#be185d"></span>Customer Overview</button>
           <div class="nav-sep"></div>
           <div class="nav-group-label">Departments</div>
           <button class="nav-item" id="ni-prodqueue" onclick="setTab('prodqueue')"><span class="nav-item-dot" style="background:#7c3aed"></span>Production</button>
@@ -469,6 +510,7 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
           <button class="nav-item" id="ni-shipping" onclick="setTab('shipping')"><span class="nav-item-dot" style="background:#059669"></span>Shipping</button>
           <button class="nav-item" id="ni-installation" onclick="setTab('installation')"><span class="nav-item-dot" style="background:#db2777"></span>Installation</button>
           <button class="nav-item" id="ni-procurement" onclick="setTab('procurement')"><span class="nav-item-dot" style="background:#6b6b6b"></span>🔧 Procurement Command Center</button>
+          <button class="nav-item" id="ni-saworkload" onclick="setTab('saworkload')"><span class="nav-item-dot" style="background:#be185d"></span>Solutions / SA</button>
           <button class="nav-item" id="ni-checkin" onclick="setTab('checkin')">🚦 Dept check-in</button>
           <div class="nav-sep"></div>
           <div class="nav-group-label">Schedules</div>
@@ -476,22 +518,17 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
           <button class="nav-item" id="ni-planogram" onclick="setTab('planogram')"><span class="nav-item-dot" style="background:#0891b2"></span>Planogram</button>
           <button class="nav-item" id="ni-software" onclick="setTab('software')"><span class="nav-item-dot" style="background:#7c3aed"></span>Software</button>
           <div class="nav-sep"></div>
-          <div class="nav-group-label">Solutions</div>
-          <button class="nav-item" id="ni-saworkload" onclick="setTab('saworkload')"><span class="nav-item-dot" style="background:#be185d"></span>Solutions (SA Workload)</button>
-          <button class="nav-item" id="ni-customeroverview" onclick="setTab('customeroverview')"><span class="nav-item-dot" style="background:#be185d"></span>Customer Overview</button>
-          <div class="nav-sep"></div>
           <div class="nav-group-label">Tools</div>
           <button class="nav-item" id="ni-gendocs" onclick="setTab('gendocs')">📄 Generate docs</button>
           <button class="nav-item" id="ni-templates" onclick="setTab('templates')">📐 Templates</button>
           <button class="nav-item" id="ni-uat" onclick="setTab('uat')">✅ UAT checklists</button>
           <button class="nav-item" id="ni-intake" onclick="setTab('intake')">➕ New project</button>
           <div class="nav-sep"></div>
+          <div class="nav-group-label nav-more-label">More</div>
           <button class="nav-item" id="nav-more-toggle" onclick="toggleNavMore()" style="color:#666"><span class="nav-more-arrow" style="width:7px;flex-shrink:0">▸</span>More</button>
           <div id="nav-more" style="display:none">
-            <button class="nav-item" id="ni-pipeline" onclick="setTab('pipeline')"><span class="nav-item-dot" style="background:#e22f4a"></span>Pipeline</button>
             <button class="nav-item" onclick="openMissionControl()"><span class="nav-item-dot" style="background:#C8102E"></span>📺 Mission Control <span style="margin-left:auto;font-size:9px;color:#888;font-family:var(--mono)">TV</span></button>
             <button class="nav-item" id="ni-insights" onclick="setTab('insights')"><span class="nav-item-dot" style="background:#0891b2"></span>📊 Insights</button>
-            <button class="nav-item" id="ni-calendar" onclick="setTab('calendar')"><span class="nav-item-dot" style="background:#059669"></span>📆 Calendar</button>
             <button class="nav-item" id="ni-briefing" onclick="setTab('briefing')">📋 Daily briefing</button>
             <button class="nav-item" id="ni-log" onclick="setTab('log')">🕓 Activity log</button>
             <button class="nav-item" id="ni-settings" onclick="setTab('settings')">⚙️ Settings</button>
@@ -521,14 +558,14 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
   </header>
 
   <div class="page-body">
-    <div id="tab-glance"></div>
+    <div id="tab-glance" style="display:none"></div>
     <div id="tab-todos" style="display:none"></div>
     <div id="tab-insights" style="display:none"></div>
     <div id="tab-calendar" style="display:none"></div>
     <div id="tab-readiness" style="display:none"></div>
     <div id="tab-capacity" style="display:none"></div>
     <div id="tab-pipeline" style="display:none"></div>
-    <div id="tab-overview" style="display:none"></div>
+    <div id="tab-overview"></div>
     <div id="tab-projpage" style="display:none"></div>
     <div id="tab-week" style="display:none"></div>
     <div id="tab-prodqueue" style="display:none"></div>
@@ -1028,7 +1065,7 @@ let inLifeItems=[];
 // customer_name, one row per customer. Deliberately NOT project-level;
 // Customer Overview reads/writes this directly rather than any project field.
 let customerNotes={};
-let selectedProjId=null,weekStart=monday(new Date()),currentTab='glance',dragSrc=null,dragType='';
+let selectedProjId=null,weekStart=monday(new Date()),currentTab='overview',dragSrc=null,dragType='';
 // Milestones queued for deletion inside the "Edit project" modal — cleared/deleted
 // together on Save instead of hitting the DB (and reloading) on every single click.
 let pendingMsDeletes=new Set();
@@ -2826,7 +2863,7 @@ function renderTab(){
   // parsing), `m[currentTab]` can be undefined for a moment. Guard it so
   // that a timing hiccup on one tab's lookup can never throw and abort the
   // rest of the render pipeline outright.
-  const m={glance:renderGlance,todos:renderTodosPage,pipeline:renderPipeline,overview:renderOverview,projpage:renderProjPage,week:renderWeek,prodqueue:renderProductionQueue,qaqueue:renderQaQueue,shipping:()=>renderDeptView('shipping'),installation:()=>renderDeptView('installation'),procurement:renderProcurementCC,vinyl:renderVinyl,planogram:renderPlanogram,software:renderSoftware,briefing:renderBriefing,checkin:renderCheckinOverview,log:renderLog,gendocs:renderGenDocs,templates:renderTemplates,intake:renderIntake,settings:renderSettings,insights:renderInsights,calendar:renderCalendar,readiness:renderReadiness,capacity:renderCapacity,uat:renderUAT,saworkload:renderSAWorkload,customeroverview:renderCustomerOverview};
+  const m={glance:renderGlance,todos:renderTodosPage,pipeline:renderPipeline,overview:renderOverview,projpage:renderProjPage,week:renderWeek,prodqueue:renderProductionQueue,qaqueue:renderQaQueue,shipping:()=>renderDeptView('shipping'),installation:()=>renderDeptView('installation'),procurement:renderProcurementCC,vinyl:renderVinyl,planogram:renderPlanogram,software:renderSoftware,briefing:renderBriefing,checkin:renderCheckinOverview,log:renderLog,gendocs:renderGenDocs,templates:renderTemplates,intake:renderIntake,settings:renderSettings,insights:()=>{if(typeof renderInsights==='function')renderInsights();},calendar:()=>{if(typeof renderCalendar==='function')renderCalendar();},readiness:renderReadiness,capacity:renderCapacity,uat:renderUAT,saworkload:renderSAWorkload,customeroverview:renderCustomerOverview};
   if(typeof m[currentTab]==='function'){
     try{m[currentTab]();}
     catch(e){console.error('renderTab: '+currentTab+' failed to render',e);}
@@ -2969,7 +3006,11 @@ async function loadAll(){
       if(lnk2)p.kickoff_deck_url=lnk2.url;
     }
   });
-  if(projects.length&&!selectedProjId)selectedProjId=projects[0].id;
+  if(projects.length&&!selectedProjId){
+    // Reopen the Overview on this person's last project (per user, per browser).
+    const last=ovLastProj();
+    selectedProjId=(last&&projects.some(p=>p.id===last))?last:projects[0].id;
+  }
 
   // One-time-per-session hardware backfill: makes hardware_line_items the
   // real source of truth for every existing project, not just newly-touched
@@ -6569,6 +6610,136 @@ async function syncSingleSOFieldsToProject(projId,so,updates){
 }
 
 // ── OVERVIEW ───────────────────────────────────────────────
+// ══════════════ OVERVIEW — MAIN WORKSPACE (OG layout restored) ══════════════
+// Overview is the landing page again. Its tiles are the at-a-glance numbers
+// and each one opens the list behind it.
+function ovLastProjKey(){return'signifi_last_proj_'+String(currentUserName||'').trim().toLowerCase();}
+function ovLastProj(){try{return localStorage.getItem(ovLastProjKey())||'';}catch(e){return'';}}
+function ovRememberProj(id){try{if(id)localStorage.setItem(ovLastProjKey(),id);}catch(e){}}
+function ovGlanceTiles(thisWeekCt,adHocWk,next14,overdueCt){
+  const act=projects.filter(p=>p.status!=='complete'&&!isChild(p));
+  const t=today();
+  const inWin=(p,s,e)=>{const a=getMsDate(p.id,s),b=getMsDate(p.id,e);return a&&b&&t>=new Date(a+'T00:00:00')&&t<=new Date(b+'T00:00:00');};
+  const inProd=act.filter(p=>inWin(p,'production-start','production-end')).length;
+  const inQa=act.filter(p=>inWin(p,'quality-start','quality-end')).length;
+  const tile=(label,val,sub,onclick,cls='')=>`<button class="metric ov-tile" onclick="${onclick}" title="Open ${esc(label.toLowerCase())}"><div class="metric-label">${label}</div><div class="metric-val ${cls}">${val}</div>${sub?`<div class="metric-sub">${sub}</div>`:''}</button>`;
+  return`<div class="metrics-row ov-tiles">
+    ${tile('Active projects',act.length,'At a glance ↗',"setTab('glance')")}
+    ${tile('In production',inProd,'Production ↗',"setTab('prodqueue')")}
+    ${tile('In QA',inQa,'Quality / QA ↗',"setTab('qaqueue')")}
+    ${tile('This week',thisWeekCt,adHocWk?`<span style="color:var(--blue)">+${adHocWk} ad hoc</span> · This week ↗`:'This week ↗',"setTab('week')")}
+    ${tile('Next 14 days',next14,'Calendar ↗',"setTab('calendar')")}
+    ${tile('Overdue',overdueCt,overdueCt?'See the list ↗':'All clear',"ovShowOverdue()",overdueCt>0?'red':'green')}
+  </div>`;
+}
+function ovShowOverdue(){
+  const rows=milestones.filter(m=>isMilestoneOverdue(m)).map(m=>({m,p:projects.find(x=>x.id===m.project_id)})).filter(r=>r.p&&(!pmFilter||r.p.pm===pmFilter))
+    .sort((a,b)=>(a.m.date||'').localeCompare(b.m.date||''));
+  const adhoc=getAdHocAsMilestones().filter(m=>daysDiff(m.date)<0&&!m._done&&(!pmFilter||m._pm===pmFilter));
+  const body=rows.map(({m,p})=>`<div class="ov-od-row" onclick="closeModal();selProj('${p.id}')">
+      <span style="font-weight:600">${esc(p.name)}</span><span style="font-family:var(--mono);font-size:10px;color:var(--red)">${esc(m.so_tag||p.so_number||'')}</span>
+      <span style="flex:1;color:var(--gray-700)">${esc(getMilestoneDisplayLabel(m))}${m.label&&m.key!=='other'&&m.label!==getMilestoneDisplayLabel(m)?' · '+esc(m.label):''}</span>
+      <span style="font-family:var(--mono);font-size:11px;color:var(--red);white-space:nowrap">${fmt(m.date)} · ${Math.abs(daysDiff(m.date))}d</span></div>`).join('')
+    +adhoc.map(m=>`<div class="ov-od-row" style="cursor:default"><span style="font-weight:600">${esc(m.projectName||m.label||'Ad hoc')}</span><span style="flex:1;color:var(--gray-700)">Ad hoc · ${esc(m._typeLabel||'')}</span><span style="font-family:var(--mono);font-size:11px;color:var(--red)">${fmt(m.date)}</span></div>`).join('');
+  document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:640px;max-width:96vw" onclick="event.stopPropagation()">
+    <div class="modal-head"><span class="modal-title">Overdue milestones (${rows.length+adhoc.length})</span><button class="modal-close" onclick="closeModal()">×</button></div>
+    <div style="max-height:65vh;overflow-y:auto;padding:6px 10px">${body||'<div class="empty-state">Nothing overdue ✓</div>'}</div>
+    <div style="padding:8px 16px;font-size:11px;color:var(--gray-500)">Click a project to open it here on the Overview.</div>
+  </div></div>`;
+}
+// At-a-glance strip for the selected project: stage, next milestone, overdue.
+function ovProjectGlance(proj){
+  if(!proj)return'';
+  const pms=milestones.filter(m=>m.project_id===proj.id);
+  const stId=getProjectStage(proj);
+  const st=PIPELINE_STAGES.find(s=>s.id===stId);
+  const next=pms.filter(m=>m.date&&daysDiff(m.date)>=0&&!isMilestoneEffectivelyDone(m)).sort((a,b)=>a.date.localeCompare(b.date))[0];
+  const od=pms.filter(isMilestoneOverdue).length;
+  const chip=(t,bg,fg)=>`<span class="ov-chip" style="background:${bg};color:${fg}">${t}</span>`;
+  return`<div class="ov-glance">
+    ${st?chip(`${st.icon} ${esc(st.label)}`,'var(--gray-100)','var(--gray-700)'):''}
+    ${next?chip(`⏭ Next: ${esc((next.key==='other'||next.key==='arrival')?(next.label||getMilestoneDisplayLabel(next)):getMilestoneDisplayLabel(next))}${next.so_tag&&isMultiSOProject(proj)?' ('+esc(next.so_tag)+')':''} · ${fmt(next.date)}`,'var(--blue-bg)','var(--blue)'):chip('No upcoming dates','var(--gray-100)','var(--gray-500)')}
+    ${od?chip(`⚠ ${od} overdue`,'var(--red-light)','var(--red)'):chip('✓ Nothing overdue','var(--success-bg)','var(--success)')}
+    ${proj.pm?chip('👤 PM '+esc(proj.pm),'var(--gray-100)','var(--gray-700)'):''}
+    ${isMultiSOProject(proj)?chip(`📋 ${getSOList(proj).length} SOs`,'#fff0f0','var(--red)'):''}
+  </div>`;
+}
+
+// ══════════════ PER-SO PROJECT SUMMARY ══════════════
+// A project with two (or a few) SOs gets one summary per SO — its own SO
+// number, configuration, hardware and schedule. Everything is read through the
+// SO-scoped resolvers (resolveSOConfigField / getProjectHardware(pid,so) /
+// kdScheduleScopes), and every edit button opens an SO-scoped editor
+// (openSOConfigModal(project, so) writes so_details for that so_tag only), so
+// one SO's page can never write into, or display, the other SO's data.
+// Shared project fields (client, PM, rollout name) are shown on each card.
+const SO_CARD_MAX=4; // beyond this the compact all-SO table is used instead
+function soSummaryScopeFor(proj,so){
+  return kdScheduleScopes(proj,so)[0]||{so,ms:[],shared:false,phases:kdBuildPhases([]),rows:[]};
+}
+function soSummaryCard(proj,so,opts={}){
+  const sc=soSummaryScopeFor(proj,so);
+  const shortRange=(a,b)=>{const A=a&&kdIsoDate(a.date),B=b&&kdIsoDate(b.date);if(a?.not_applicable&&(!b||b.not_applicable))return'N/A';if(A&&B)return A===B?fmt(A):fmt(A)+' – '+fmt(B);if(A)return'from '+fmt(A);if(B)return'until '+fmt(B);return'';};
+  const one=m=>m?(m.not_applicable?'N/A':(kdIsoDate(m.date)?fmt(kdIsoDate(m.date)):'')):'';
+  const g=k=>kdPick(sc.ms,KD_MATCH[k]);
+  const inst=resolveInstallationGoLive(sc.ms);
+  const dates=[['Production',shortRange(g('prodStart'),g('prodEnd'))],['QA',shortRange(g('qStart'),g('qEnd'))],['UAT',one(g('uat'))],
+    ['Ship',one(g('ship'))],['Delivery',one(g('delivery'))],['Install',inst.notApplicable?'N/A':(inst.date?fmt(inst.date):'')]];
+  const f=k=>resolveSOConfigField(proj,so,k);
+  const val=r=>r.configured?esc(r.value):`<span class="so-sum-nc">${NOT_CONFIGURED_SO}</span>`;
+  const det=soDetails.find(d=>d.project_id===proj.id&&d.so_tag===so);
+  const power=[f('voltage'),f('plug_type')].filter(r=>r.configured).map(r=>esc(r.value)).join(', ');
+  const conn=soConnectivitySummary(proj,so);
+  const hw=getHardwareSummary(proj.id,so);
+  const qty=getTotalHardwareCount(proj.id,so);
+  const split=msoActive(proj);
+  const kv=(k,v)=>`<div class="so-sum-kv"><span>${k}</span><b>${v}</b></div>`;
+  return`<div class="so-sum-card${opts.active?' active':''}">
+    <div class="so-sum-head">
+      <span class="so-sum-badge">SO ${esc(so)}</span>
+      <span class="so-sum-title">Project summary</span>
+      <span class="so-sum-shared" title="Shared across every SO on this project">${esc(proj.client||'')}${proj.pm?' · PM '+esc(proj.pm):''}</span>
+    </div>
+    <div class="so-sum-body">
+      ${kv('Kiosk ID',val(f('naming_convention')))}
+      ${kv('Address',val(f('address')))}
+      ${kv('Hardware',hw?esc(hw)+(qty?` <span style="color:var(--gray-500);font-weight:400">(${qty} units)</span>`:''):'<span class="so-sum-nc">No hardware lines</span>')}
+      ${kv('Power',power||`<span class="so-sum-nc">${NOT_CONFIGURED_SO}</span>`)}
+      ${kv('Connectivity',conn&&conn!==NOT_CONFIGURED_SO?esc(conn):`<span class="so-sum-nc">${NOT_CONFIGURED_SO}</span>`)}
+      ${det?.carrier||det?.tracking_number?kv('Shipping',esc([det.carrier,det.tracking_number?'#'+det.tracking_number:''].filter(Boolean).join(' '))):''}
+    </div>
+    <div class="so-sum-dates">
+      ${sc.shared?'<div class="so-sum-note">Shared schedule — this project isn\'t split by SO yet, so both SOs use the same dates.</div>':''}
+      ${dates.map(([l,v])=>`<div><span>${l}</span><b>${v||'<span class="so-sum-nc">—</span>'}</b></div>`).join('')}
+    </div>
+    <div class="so-sum-actions">
+      ${split&&!opts.active?`<button onclick="msoOpenSO('${proj.id}','${escJsAttr(so)}')">Open SO detail</button>`:''}
+      <button onclick="openSOConfigModal('${proj.id}','${escJsAttr(so)}')">⚙ Edit SO config</button>
+      <button onclick="kdGoToSODeck('${proj.id}','${escJsAttr(so)}')">📊 Kickoff deck for ${esc(so)}</button>
+    </div>
+  </div>`;
+}
+// Summary mode (≤ SO_CARD_MAX SOs, or not split yet): one card per SO.
+// Detail mode: the selected SO's card only.
+function soSummarySection(proj,projMs){
+  if(!proj||!isMultiSOProject(proj))return'';
+  const list=getSOList(proj);
+  const split=msoActive(proj,projMs);
+  if(split&&!msoIsSummary(proj)){
+    const sel=msoSelectedSO(proj);
+    return sel?`<div class="so-sum-grid single">${soSummaryCard(proj,sel,{active:true})}</div>`:'';
+  }
+  if(list.length>SO_CARD_MAX)return'';
+  return`<div class="so-sum-grid">${list.map(so=>soSummaryCard(proj,so)).join('')}</div>`;
+}
+function ovMultiSOSummary(proj,projMs){return soSummarySection(proj,projMs);}
+function soCardsReplaceTable(proj){return!!proj&&getSOList(proj).length<=SO_CARD_MAX;}
+// Opens Generate Docs → Kickoff Deck scoped to one SO.
+function kdGoToSODeck(pid,so){
+  selectedDocProjId=pid;selectedDocSO=so||'';activeDocTab='comms';commsActiveDoc='kickoff';
+  loadDocState(pid).then(()=>setTab('gendocs'));
+}
+
 function renderOverview(){
   const el=document.getElementById('tab-overview');
   const adHocMsOv=getAdHocAsMilestones().filter(m=>!pmFilter||m._pm===pmFilter);
@@ -6697,12 +6868,7 @@ function renderOverview(){
     <div style="display:flex;align-items:center;gap:6px;margin-left:auto">${pmDropdown('renderOverview')}${salesDropdown('renderOverview')}${saDropdown('renderOverview')}</div>
   </div>`;
   el.innerHTML=`
-    <div class="metrics-row" style="grid-template-columns:repeat(4,1fr)">
-      <div class="metric"><div class="metric-label">Total projects</div><div class="metric-val">${projects.length}</div></div>
-      <div class="metric"><div class="metric-label">This week</div><div class="metric-val">${thisWeek+adHocThisWeekOv}</div>${adHocThisWeekOv?`<div class="metric-sub"><span style="font-size:10px;color:var(--blue)">(+${adHocThisWeekOv} ad hoc)</span></div>`:''}</div>
-      <div class="metric"><div class="metric-label">Next 14 days</div><div class="metric-val">${upcoming}</div></div>
-      <div class="metric"><div class="metric-label">Overdue</div><div class="metric-val ${overdue>0?'red':''}">${overdue}</div></div>
-    </div>
+    ${ovGlanceTiles(thisWeek+adHocThisWeekOv,adHocThisWeekOv,upcoming,overdue)}
     ${pillsHtml}
     ${proj?`<div class="section">
       <div class="section-head">
@@ -6726,6 +6892,7 @@ function renderOverview(){
           </details>
         </div>
       </div>
+      ${ovProjectGlance(proj)}
       ${(()=>{const c=getProjectCompletion(proj);if(c)return`<div style="padding:8px 14px;background:var(--success-bg);border-bottom:1px solid #cfe8da;font-size:11.5px;color:var(--success);font-weight:600">✓ Project complete — Installed${c.date?' '+fmt(c.date):''}</div>`;const b=getProjectBlocker(proj);if(!b)return'';return`<div style="padding:8px 14px;background:${b.overdue?'var(--red-light)':'var(--gray-50)'};border-bottom:1px solid var(--gray-100);font-size:11.5px;color:${b.overdue?'var(--red)':'var(--gray-600)'}">🔗 ${esc(b.blockedStage.label)} is blocked by ${esc(b.blockingStage.label)} · ${b.estimate}</div>`;})()}
       ${(()=>{
         const swItems=swSummaryFor(proj.id);
@@ -6773,7 +6940,8 @@ function renderOverview(){
         return`<div style="padding:5px 14px;font-size:10.5px;color:var(--gray-400);border-bottom:1px solid var(--gray-50)">${total} milestone${total!==1?'s':''} total for this project${hiddenCount?` · ${hiddenCount} hidden (completed) · ${shownCount} shown`:''}</div>${dupeWarning}`;
       })()}
       ${ovMso?msoToolbar(proj):''}
-      ${ovSummary?msoSummaryTable(proj):`<div class="milestone-grid">${msHtml||'<div class="empty-state">No milestones yet.</div>'}</div>`}
+      ${ovMultiSOSummary(proj,projMs)}
+      ${ovSummary?(soCardsReplaceTable(proj)?'':msoSummaryTable(proj)):`<div class="milestone-grid">${msHtml||'<div class="empty-state">No milestones yet.</div>'}</div>`}
     </div>`:'<div class="empty-state">No projects yet.</div>'}`;
 }
 // Weekly status control for standalone events. Routes the write to the table
@@ -6942,7 +7110,7 @@ function goToProjPage(id){
   setTab('projpage');
 }
 
-function selProj(id){selectedProjId=id;msoReset(id);renderOverview();}
+function selProj(id){selectedProjId=id;msoReset(id);ovRememberProj(id);renderOverview();}
 function onOverviewProjSearch(val){
   const match=matchProjectByPickerText(val,filterBySA(filterBySales(filterByPM(activeProjects('overview')))));
   if(match)selProj(match.id);
@@ -12472,7 +12640,8 @@ function renderProjPageBody(){
           <span style="font-size:10px;color:var(--gray-400)">Synced from hub</span>
         </div>
         ${msoActive(proj,pMs)?msoToolbar(proj):''}
-        ${(msoActive(proj,pMs)&&msoIsSummary(proj))?msoSummaryTable(proj):`
+        ${soSummarySection(proj,pMs)}
+        ${(msoActive(proj,pMs)&&msoIsSummary(proj))?(soCardsReplaceTable(proj)?'':msoSummaryTable(proj)):`
         <div style="overflow-x:auto">
           <table class="pp-table" style="min-width:500px">
             <thead><tr>
@@ -13029,7 +13198,10 @@ function ppConfigSummaryLine(proj){
 }
 function ppGoToKickoffDeck(){
   if(!ppProjId)return;
-  selectedDocProjId=ppProjId;selectedDocSO='';activeDocTab='comms';commsActiveDoc='kickoff';
+  // In SO detail mode, open the deck for the SO being viewed.
+  const _p=projects.find(p=>p.id===ppProjId);
+  const _so=_p&&isMultiSOProject(_p)&&!msoIsSummary(_p)?msoSelectedSO(_p):'';
+  selectedDocProjId=ppProjId;selectedDocSO=_so||'';activeDocTab='comms';commsActiveDoc='kickoff';
   loadDocState(ppProjId).then(()=>setTab('gendocs'));
 }
 // Quick Actions bar shortcut for Installation Ticket / UAT Package — jumps
@@ -14308,62 +14480,71 @@ async function buildProjectDocPackage(projId,soTag=''){
     else if(hardware.length&&withPeriphs.length<hardware.length)flag(`Peripherals are not recorded for ${hardware.length-withPeriphs.length} of ${hardware.length} hardware lines.`,'optional');
   }
 
-  // 4. Timeline — reads milestones directly via PIPELINE_STAGES key ordering.
-  // IMPORTANT AUDIT NOTE: several of the deck's requested phases have no
-  // corresponding milestone key anywhere in Ops Hub today (Kickoff, a UAT
-  // *plan* date, Training, Go-live are not tracked as milestones — UAT has
-  // its own session-based table with no forward-looking plan date field).
-  // Those are marked "To Be Confirmed" rather than invented.
-  const projMs=milestones.filter(m=>m.project_id===projId&&(!effectiveSO||!m.so_tag||m.so_tag===effectiveSO));
-  const byKey=k=>projMs.find(m=>m.key===k);
+  // 4. Timeline — per-SO schedule scopes (KICKOFF DECK — SCHEDULE RESOLUTION).
+  // FIX (deck dates): this used to read ONE flat milestone list for the whole
+  // deck and pick each phase with milestones.find(key) — so on a two-SO
+  // project the combined deck took whichever SO's row came first, the
+  // UI Development phase looked for a 'ui-development' key that intake never
+  // creates (intake stores UI start / UI end), the kickoff card silently fell
+  // back to TODAY, and the Planogram & Build card fell back to a parts date
+  // when production was blank. Each scope below is exactly one SO's own
+  // milestones (or the shared schedule of an unsplit / single-SO project),
+  // every phase is resolved from that scope only, and a blank milestone stays
+  // blank — nothing is borrowed, shifted or substituted.
+  const soScopes=kdScheduleScopes(proj,effectiveSO);
+  const primaryScope=soScopes[0]||{so:effectiveSO,ms:[],shared:false,phases:kdBuildPhases([]),rows:[],unassigned:0};
+  const projMs=primaryScope.ms;
   const timeline=PIPELINE_STAGES.map(stage=>{
-    const m=projMs.find(x=>x.key===stage.key);
+    const m=kdPick(projMs,x=>x.key===stage.key);
     if(!m)return null;
-    return{label:stage.label,icon:stage.icon,date:m.not_applicable?'N/A':(m.date?fmtFull(m.date):''),rawDate:m.date||'',notApplicable:!!m.not_applicable};
+    return{label:stage.label,icon:stage.icon,date:m.not_applicable?'N/A':kdFmt(m.date),rawDate:kdIsoDate(m.date),notApplicable:!!m.not_applicable};
   }).filter(Boolean);
-  if(!timeline.length)flag('Milestones (none set for this project yet)','important');
+  if(!soScopes.some(s=>s.ms.length))flag('Milestones (none set for this project yet)','important');
+  // Kept for any caller that reads the single-schedule shape; the generator
+  // itself now renders every scope in soScopes.
+  const timelinePhases=primaryScope.phases;
+  soScopes.forEach(sc=>{
+    const pre=soScopes.length>1&&sc.so?sc.so+': ':'';
+    const ph=sc.phases;
+    if(sc.unassigned)flag(`${pre}${sc.unassigned} milestone(s) aren't assigned to an SO, so they aren't on any SO's timeline. Assign them on the Project Overview.`,'important');
+    if(sc.invalid.length)flag(`${pre}${sc.invalid.length} milestone date(s) aren't valid dates and were left blank: ${sc.invalid.join(', ')}. Fix them in the schedule.`,'important');
+    if(ph.raw.kickoff==='')flag(`${pre}Kickoff date hasn't been set, so the timeline shows To Be Confirmed. Add it under Key Project Dates.`,'optional');
+    if(ph.raw.uiDev==='')flag(`${pre}UI Development date not set. Add UI start / UI end in the schedule, or mark N/A.`,'optional');
+    if(ph.raw.qaqc==='')flag(`${pre}QA start/end dates not set. Add them under Key Project Dates.`,'optional');
+    if(ph.raw.uat==='')flag(`${pre}UAT date not set. Add it under Key Project Dates, or mark N/A.`,'optional');
+    if(ph.raw.training==='')flag(`${pre}Training date not set. Add it under Key Project Dates, or mark N/A.`,'optional');
+    if(!ph.instDate&&!ph.instNA)flag(`${pre}Installation / Go-Live is not scheduled. Add it under Key Project Dates.`,'optional');
+    if(ph.installGoLiveConflict)flag(`${pre}Installation date and an older Go-Live milestone disagree (Installation: ${kdFmt(ph.instDate)}, Go-Live: ${kdFmt(ph.installGoLiveConflict)}) — Installation is being used. Review under Key Project Dates.`,'important');
+  });
+  if(soScopes.length>1)flag(`Combined deck for ${soScopes.length} SOs: each SO gets its own Project Summary, timeline and schedule page.`,'optional');
 
-  // Renders a milestone as deck-ready text: 'N/A' if explicitly marked not
-  // applicable (a completed requirement, not a gap — never flagged below),
-  // the formatted date if set, or TBC if genuinely unset.
-  const phaseText=m=>m?.not_applicable?'N/A':(m?.date?fmtFull(m.date):TBC);
-  const phaseMissing=m=>!m?.not_applicable&&!m?.date;
-
-  const kickoffMs=byKey('kickoff');
-  const uiMs=byKey('ui-development');
-  const arrivalMs=byKey('arrival'),prodStart=byKey('production-start'),prodEnd=byKey('production-end');
-  const poRelease=byKey('po-release'),moRelease=byKey('mo-release');
-  const qStart=byKey('quality-start'),qEnd=byKey('quality-end');
-  const shipMs=byKey('shipping'),delMs=byKey('delivery');
-  // Installation IS Go-Live for this app — one field, not two. Priority:
-  // Installation date → legacy 'go-live' milestone (older projects) → N/A →
-  // Not Scheduled. See resolveInstallationGoLive. Delivery (shipment
-  // physically arriving on site) stays independent — it's a genuinely
-  // separate, earlier event, not part of the installation/go-live merge.
-  const uatMs=byKey('uat'),trainingMs=byKey('training');
-  const instGoLive=resolveInstallationGoLive(projMs);
-  const timelinePhases={
-    kickoff:kickoffMs?phaseText(kickoffMs):fmtFull(isoD(today())), // falls back to today only if no kickoff milestone exists at all yet
-    kickoffRaw:kickoffMs?.date||isoD(today()),
-    uiDev:phaseText(uiMs),
-    planogramBuild:(prodStart?.date||arrivalMs?.date)&&prodEnd?.date?`${fmtFull(prodStart?.date||arrivalMs.date)} – ${fmtFull(prodEnd.date)}`:TBC,
-    procurement:poRelease?.date?fmtFull(poRelease.date):(moRelease?.date?fmtFull(moRelease.date):TBC),
-    qaqc:qStart?.date&&qEnd?.date?`${fmtFull(qStart.date)} – ${fmtFull(qEnd.date)}`:TBC,
-    uat:phaseText(uatMs),uatRaw:uatMs?.date||'',
-    packShip:shipMs?.date?fmtFull(shipMs.date):TBC,
-    training:phaseText(trainingMs),trainingRaw:trainingMs?.date||'',
-    delivery:delMs?.date?fmtFull(delMs.date):TBC,delRaw:delMs?.date||'',
-    installation:instGoLive.label,instRaw:instGoLive.date||'',
-    goLive:instGoLive.label,goLiveRaw:instGoLive.date||'',
-    installGoLiveConflict:instGoLive.conflict,
-  };
-  if(!kickoffMs)flag('Kickoff date hasn\'t been set — using today\'s date. Add the real date under Key Project Dates.','optional');
-  if(phaseMissing(uiMs))flag('UI Development date not set. Add it under Key Project Dates, or mark N/A if this project has no custom UI work.','optional');
-  if(timelinePhases.qaqc===TBC)flag('QA start/end dates not set. Add them under Key Project Dates.','optional');
-  if(phaseMissing(uatMs))flag('UAT date not set. Add it under Key Project Dates, or mark N/A.','optional');
-  if(phaseMissing(trainingMs))flag('Training date not set. Add it under Key Project Dates, or mark N/A.','optional');
-  if(!instGoLive.date&&!instGoLive.notApplicable)flag('Installation / Go-Live is not scheduled. Add it under Key Project Dates.','optional');
-  if(instGoLive.conflict)flag(`Installation date and an older Go-Live milestone disagree (Installation: ${fmtFull(instGoLive.date)}, Go-Live: ${fmtFull(instGoLive.conflict)}) — Installation is being used. Review under Key Project Dates.`,'important');
+  // 4a. Project Summary pages — ONE PER SO. A two-SO project used to get a
+  // single summary slide with both SOs' hardware run together and every
+  // SO-only field printed as "Not configured for this SO" (a combined deck
+  // has no single SO to resolve against). Each SO now gets its own page,
+  // resolved through the same SO-scoped resolvers the Project Page uses.
+  // Customer, workflows, language, hosting and shipping method are shared
+  // project fields and appear on every SO's page.
+  const summarySOs=effectiveSO?[effectiveSO]:(isMultiSOProject(proj)?soList:[soList[0]||'']);
+  const soSummaries=summarySOs.map(so=>{
+    const rows=getProjectHardware(projId,so);
+    const hwLines=rows.map(h=>({soTag:h.so_tag||'',model:h.model||'',quantity:h.quantity||1,screenSize:h.screen_size||'',peripherals:h.peripherals||'',_legacy:!!h._legacy}));
+    const seen=new Set(),periphs=[];
+    hwLines.forEach(h=>(h.peripherals||'').split(',').map(s=>s.trim()).filter(Boolean).forEach(p=>{const k=p.toLowerCase();if(!seen.has(k)){seen.add(k);periphs.push(p);}}));
+    const soCfg=so?getSOConfigSummary(proj,so):cfg;
+    const sched=soScopes.find(s=>s.so===so)||(soScopes.length===1?soScopes[0]:null);
+    return{
+      so,hardware:hwLines,
+      scope:Object.assign({},scope,{
+        formFactor:getHardwareSummary(projId,so)||'',
+        voltage:soConfigText(proj,so,'voltage'),plugType:soConfigText(proj,so,'plug_type'),
+        connectivity:soConnectivitySummary(proj,so),
+        namingConvention:soCfg.naming_convention||'',powerRequirements:soConfigText(proj,so,'power_requirements'),
+        peripherals:periphs.join(', '),
+      }),
+      phases:sched?sched.phases:null,sharedSchedule:!!sched?.shared,
+    };
+  });
 
   // 5. Shipping locations — new normalized table (shipping_locations) with
   // real contact fields, falling back to the existing per-SO address logic
@@ -14427,7 +14608,7 @@ async function buildProjectDocPackage(projId,soTag=''){
     milestoneCount:timeline.length,milestoneTotal:PIPELINE_STAGES.length,
   };
 
-  return{proj,title,stakeholders,stakeholdersSignifi,stakeholdersClient,scope,hardware,timeline,timelinePhases,shipping,deliverables,conflicts,missing,readiness};
+  return{proj,title,stakeholders,stakeholdersSignifi,stakeholdersClient,scope,hardware,timeline,timelinePhases,soScopes,soSummaries,shipping,deliverables,conflicts,missing,readiness};
 }
 
 // ══════════════ TEMPLATE-BASED GENERATOR ══════════════
@@ -14765,6 +14946,377 @@ async function populateStakeholderSlides(zip,pkg,TBC){
   }
   return destNames.length;
 }
+// ══════════════ KICKOFF DECK — SCHEDULE RESOLUTION (per SO) ══════════════
+// One place that turns a project's saved milestones into the dates the
+// kickoff deck shows. Rules:
+//   • A scope is exactly ONE SO's milestones (split multi-SO project), the
+//     shared schedule (single-SO, or a multi-SO project that has not been
+//     split by SO yet). An SO's deck pages never read a sibling SO's rows.
+//   • Identity is key first. The only label matching is the canonical intake
+//     labels on shared keys ('UI start'/'UI end' on key 'other'; 'Parts
+//     ordering start'/'Inventory pick' on key 'arrival') — the same rule
+//     MS_CHAINS already uses.
+//   • A blank milestone stays blank. Phase slots show "To Be Confirmed",
+//     the full schedule table shows an empty cell. Nothing is shifted,
+//     borrowed from another milestone, or defaulted to today.
+const KD_TBC='To Be Confirmed';
+function kdIsoDate(v){
+  if(!v)return'';
+  const s=String(v).trim().slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return'';
+  const d=new Date(s+'T00:00:00');
+  return isNaN(d.getTime())?'':s;
+}
+function kdFmt(v){const s=kdIsoDate(v);return s?fmtFull(s):'';}
+function kdLbl(m){return normLabel(m&&m.label);}
+// Prefer a row that actually carries a date (or N/A) if duplicates exist.
+function kdPick(ms,pred){const rows=(ms||[]).filter(pred);return rows.find(m=>m.not_applicable||kdIsoDate(m.date))||rows[0]||null;}
+const KD_MATCH={
+  kickoff:m=>m.key==='kickoff',
+  uiDev:m=>m.key==='ui-development',
+  uiStart:m=>m.key==='other'&&kdLbl(m)==='ui start',
+  uiEnd:m=>m.key==='other'&&kdLbl(m)==='ui end',
+  partsOrder:m=>m.key==='parts-ordering-start'||(m.key==='arrival'&&kdLbl(m)==='parts ordering start'),
+  invPick:m=>m.key==='inventory-pick'||(m.key==='arrival'&&kdLbl(m)==='inventory pick'),
+  partsArrival:m=>m.key==='arrival'&&!['parts ordering start','inventory pick'].includes(kdLbl(m)),
+  moRelease:m=>m.key==='mo-release',poRelease:m=>m.key==='po-release',
+  prodStart:m=>m.key==='production-start',prodEnd:m=>m.key==='production-end',
+  qStart:m=>m.key==='quality-start',qEnd:m=>m.key==='quality-end',finalQc:m=>m.key==='final-qc',
+  vinyl:m=>m.key==='vinyl',uat:m=>m.key==='uat',ship:m=>m.key==='shipping',
+  delivery:m=>m.key==='delivery',training:m=>m.key==='training',
+};
+function kdOne(m){if(!m)return'';if(m.not_applicable)return'N/A';return kdFmt(m.date);}
+function kdRange(a,b){
+  const A=kdOne(a),B=kdOne(b);
+  if(A==='N/A'&&(B==='N/A'||!B))return'N/A';
+  if(B==='N/A'&&!A)return'N/A';
+  const s=A==='N/A'?'':A,e=B==='N/A'?'':B;
+  if(s&&e)return s===e?s:`${s} – ${e}`;
+  if(s)return`Starts ${s}`;
+  if(e)return`Ends ${e}`;
+  return'';
+}
+function kdBuildPhases(ms){
+  const g=k=>kdPick(ms,KD_MATCH[k]);
+  const r={
+    kickoff:kdOne(g('kickoff')),
+    uiDev:kdOne(g('uiDev'))||kdRange(g('uiStart'),g('uiEnd')),
+    planogramBuild:kdRange(g('prodStart'),g('prodEnd')),
+    qaqc:kdRange(g('qStart'),g('qEnd')),
+    uat:kdOne(g('uat')),packShip:kdOne(g('ship')),
+    delivery:kdOne(g('delivery')),training:kdOne(g('training')),
+    procurement:kdOne(g('poRelease'))||kdOne(g('moRelease')),
+    invPick:kdOne(g('invPick')),vinyl:kdOne(g('vinyl')),finalQc:kdOne(g('finalQc')),
+  };
+  const inst=resolveInstallationGoLive(ms||[]);
+  const instTxt=inst.notApplicable?'N/A':(kdIsoDate(inst.date)?kdFmt(inst.date):'');
+  const T=v=>v||KD_TBC;
+  const buildDetail=[r.invPick?`Inventory pick: ${r.invPick}`:'',r.vinyl?`Vinyl / branding: ${r.vinyl}`:''].filter(Boolean);
+  const qaDetail=['Hardware & software quality testing'].concat(r.finalQc?[`Final QC: ${r.finalQc}`]:[]);
+  return{
+    raw:Object.assign({},r,{installation:instTxt}),
+    kickoff:T(r.kickoff),kickoffRaw:kdIsoDate(g('kickoff')?.date),
+    uiDev:T(r.uiDev),planogramBuild:T(r.planogramBuild),procurement:T(r.procurement),
+    qaqc:T(r.qaqc),uat:T(r.uat),uatRaw:kdIsoDate(g('uat')?.date),packShip:T(r.packShip),
+    training:T(r.training),trainingRaw:kdIsoDate(g('training')?.date),
+    delivery:T(r.delivery),delRaw:kdIsoDate(g('delivery')?.date),
+    installation:instTxt||'Not Scheduled',instRaw:kdIsoDate(inst.date),
+    goLive:instTxt||'Not Scheduled',goLiveRaw:kdIsoDate(inst.date),
+    instDate:kdIsoDate(inst.date),instNA:!!inst.notApplicable,
+    installGoLiveConflict:inst.conflict||null,
+    buildDetail:buildDetail.length?buildDetail:['Planogram build & production'],
+    qaDetail,
+    goLiveLines:[`Delivery: ${T(r.delivery)}`,`Install: ${instTxt||'Not Scheduled'}`,`Vision training: ${T(r.training)}`],
+  };
+}
+// Every milestone in the scope, as written to the "Key Project Dates" slide.
+// Dated rows in date order, then N/A and unscheduled rows in schedule order.
+function kdScheduleRows(ms){
+  const rows=(ms||[]).map((m,i)=>{
+    const iso=kdIsoDate(m.date);
+    return{label:(m.key==='other'||m.key==='arrival')?(m.label||getMilestoneDisplayLabel(m)):(m.label||getMilestoneDisplayLabel(m)),
+      date:m.not_applicable?'N/A':(iso?fmtFull(iso):''),iso,na:!!m.not_applicable,i};
+  });
+  return rows.sort((a,b)=>{
+    if(a.iso&&b.iso)return a.iso.localeCompare(b.iso)||a.i-b.i;
+    if(a.iso)return-1;if(b.iso)return 1;return a.i-b.i;
+  });
+}
+function kdScheduleScopes(proj,effectiveSO){
+  if(!proj)return[];
+  const all=milestones.filter(m=>m.project_id===proj.id);
+  const tagged=all.filter(m=>m.so_tag&&String(m.so_tag).trim());
+  const mk=(so,ms,shared,unassigned)=>({so,ms,shared,unassigned:unassigned||0,
+    phases:kdBuildPhases(ms),rows:kdScheduleRows(ms),
+    invalid:ms.filter(m=>m.date&&!kdIsoDate(m.date)).map(m=>m.label||m.key)});
+  if(!isMultiSOProject(proj)){
+    const so=effectiveSO||getSOList(proj)[0]||'';
+    // Single-SO: this SO's tagged rows win; untagged rows only fill keys/labels
+    // the tagged set doesn't already have (never two rows for one milestone).
+    const mine=tagged.filter(m=>!so||m.so_tag===so);
+    const ident=m=>m.key+'|'+normLabel(m.label);
+    const have=new Set(mine.map(ident));
+    const ms=mine.concat(all.filter(m=>!(m.so_tag&&String(m.so_tag).trim())&&!have.has(ident(m))));
+    return[mk(so,ms,false)];
+  }
+  // Multi-SO, not split yet: one shared schedule genuinely applies to every SO.
+  if(!tagged.length)return[mk(effectiveSO||'',all,true)];
+  const unassigned=all.length-tagged.length;
+  if(effectiveSO)return[mk(effectiveSO,tagged.filter(m=>m.so_tag===effectiveSO),false,unassigned)];
+  return getSOList(proj).map((so,i)=>mk(so,tagged.filter(m=>m.so_tag===so),false,i===0?unassigned:0));
+}
+
+// ── OOXML helpers for anchored (not placeholder-text) slide filling ──
+function kdXmlDecode(s){return String(s||'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');}
+function kdSpText(sp){return kdXmlDecode((sp.match(/<a:t>[^<]*<\/a:t>/g)||[]).map(t=>t.slice(5,-6)).join(' ')).replace(/\s+/g,' ').trim();}
+function kdSpOff(sp){const m=/<a:off x="(-?\d+)" y="(-?\d+)"\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(sp);return m?{x:+m[1],y:+m[2],cx:+m[3],cy:+m[4]}:null;}
+// Top-level children of <p:spTree> (shapes, pictures, groups, connectors, frames).
+function kdTopLevel(xml){
+  const open=xml.indexOf('<p:spTree>');const close=xml.lastIndexOf('</p:spTree>');
+  if(open<0||close<0)return[];
+  const base=open+'<p:spTree>'.length;const body=xml.slice(base,close);
+  const re=/<(\/?)p:(sp|pic|grpSp|cxnSp|graphicFrame|contentPart)\b[^>]*?(\/?)>/g;
+  const out=[];let depth=0,start=-1,tag='',m;
+  while((m=re.exec(body))){
+    if(m[1]){depth--;if(depth===0&&start>=0){out.push({tag,start:base+start,end:base+m.index+m[0].length,xml:body.slice(start,m.index+m[0].length)});start=-1;}}
+    else if(!m[3]){if(depth===0){start=m.index;tag=m[2];}depth++;}
+    else if(depth===0){out.push({tag:m[2],start:base+m.index,end:base+m.index+m[0].length,xml:m[0]});}
+  }
+  return out;
+}
+function kdSps(xml){return(xml.match(/<p:sp>[\s\S]*?<\/p:sp>/g)||[]);}
+// Rewrites a shape's text as the given lines, keeping the shape's own body,
+// paragraph and run formatting (first paragraph / first run are the model).
+function kdSetShapeLines(sp,lines){
+  const tb=/<p:txBody>([\s\S]*?)<\/p:txBody>/.exec(sp);if(!tb)return sp;
+  const inner=tb[1];
+  const bodyPr=(/<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner)||['<a:bodyPr/>'])[0];
+  const lst=(/<a:lstStyle\/>|<a:lstStyle>[\s\S]*?<\/a:lstStyle>/.exec(inner)||['<a:lstStyle/>'])[0];
+  const p0=(/<a:p>[\s\S]*?<\/a:p>|<a:p\/>/.exec(inner)||[''])[0];
+  const pPr=(/<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/.exec(p0)||[''])[0];
+  const rPr=(/<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>/.exec(inner)||['<a:rPr lang="en-US"/>'])[0];
+  const endP=(/<a:endParaRPr\b[^>]*\/>|<a:endParaRPr\b[^>]*>[\s\S]*?<\/a:endParaRPr>/.exec(inner)||[''])[0];
+  const paras=(lines.length?lines:['']).map(l=>l===''?`<a:p>${pPr}${endP||'<a:endParaRPr lang="en-US"/>'}</a:p>`
+    :`<a:p>${pPr}<a:r>${rPr}<a:t>${docxEsc(l)}</a:t></a:r></a:p>`).join('');
+  return sp.replace(tb[0],`<p:txBody>${bodyPr}${lst}${paras}</p:txBody>`);
+}
+// Finds the shapes directly under a heading inside the same top-level group:
+// [date line, detail line]. Template text inside them is irrelevant, so this
+// works on the approved template, an edited template, or an already-filled deck.
+function kdFindUnderHeading(xml,heading){
+  const want=heading.toUpperCase();
+  for(const el of kdTopLevel(xml)){
+    const sps=kdSps(el.xml).map(sp=>({sp,t:kdSpText(sp),o:kdSpOff(sp)})).filter(s=>s.o);
+    const h=sps.find(s=>s.t.toUpperCase()===want);
+    if(!h)continue;
+    const below=sps.filter(s=>s!==h&&Math.abs(s.o.x-h.o.x)<=320000&&s.o.y>h.o.y).sort((a,b)=>a.o.y-b.o.y);
+    const date=below.find(s=>s.o.y-h.o.y<=420000)||null;
+    const detail=date?below.find(s=>s!==date&&s.o.y>date.o.y&&s.o.y-date.o.y<=520000)||null:null;
+    return{date:date&&date.sp,detail:detail&&detail.sp};
+  }
+  return null;
+}
+// Eyebrow / title / subtitle: the left-aligned header shapes at the top.
+function kdHeaderShapes(xml){
+  return kdTopLevel(xml).filter(e=>e.tag==='sp').map(e=>({sp:e.xml,o:kdSpOff(e.xml)}))
+    .filter(s=>s.o&&s.o.y<2000000&&s.o.x<1200000&&kdSpText(s.sp)).sort((a,b)=>a.o.y-b.o.y).map(s=>s.sp);
+}
+function kdReplaceOnce(xml,oldStr,newStr){const i=xml.indexOf(oldStr);return i<0?xml:xml.slice(0,i)+newStr+xml.slice(i+oldStr.length);}
+
+// ── Slide 17: timeline for one schedule scope ──
+function kdFillTimelineSlide(pristine,ph,scopeLabel){
+  let xml=pristine;
+  // Template month axis labels carry no real date — blank them.
+  ['May','June','July','August'].forEach(mo=>{xml=replaceAllRuns(xml,mo,'');});
+  // Legacy placeholder pass (approved template text) — harmless when absent,
+  // and the anchored pass below overwrites the same shapes regardless.
+  xml=replaceAllRuns(xml,'May 14',ph.kickoff);
+  xml=replaceAllRuns(xml,'May – June',ph.uiDev);
+  xml=replaceAllRuns(xml,'May 14 – Jul 8',ph.planogramBuild);
+  xml=replaceAllRuns(xml,'Jul 16 – 24',ph.qaqc);
+  xml=replaceAllRuns(xml,'Jul 25',ph.uat);
+  xml=replaceAllRuns(xml,'Jul 26',ph.packShip);
+  xml=replaceAllRuns(xml,'Aug 12',ph.goLive);
+  xml=replaceAllRuns(xml,'Delivery Late Jul',ph.goLiveLines[0]);
+  xml=replaceAllRuns(xml,'Install: Early Aug',ph.goLiveLines[1]);
+  xml=replaceAllRuns(xml,'Inventory pick Jun 26 · Production Jun 27 – Jul 8',ph.buildDetail.join(' · '));
+  const cards=[
+    ['KICK-OFF',ph.kickoff,null],['UI DEVELOPMENT',ph.uiDev,null],
+    ['PLANOGRAM & BUILD',ph.planogramBuild,ph.buildDetail],['QA / QC',ph.qaqc,ph.qaDetail],
+    ['UAT',ph.uat,null],['PACK & SHIP',ph.packShip,null],['GO-LIVE',ph.goLive,ph.goLiveLines],
+  ];
+  const missing=[];
+  cards.forEach(([head,date,detail])=>{
+    const f=kdFindUnderHeading(xml,head);
+    if(!f||!f.date){missing.push(head);return;}
+    xml=kdReplaceOnce(xml,f.date,kdSetShapeLines(f.date,[date]));
+    if(detail&&f.detail){
+      const f2=kdFindUnderHeading(xml,head); // re-find: offsets in xml moved
+      if(f2&&f2.detail)xml=kdReplaceOnce(xml,f2.detail,kdSetShapeLines(f2.detail,detail));
+    }
+  });
+  if(scopeLabel){
+    const hs=kdHeaderShapes(xml);
+    if(hs[0])xml=kdReplaceOnce(xml,hs[0],kdSetShapeLines(hs[0],['FROM KICK-OFF TO GO-LIVE · '+scopeLabel.eyebrow]));
+    if(hs[2])xml=kdReplaceOnce(xml,hs[2],kdSetShapeLines(hs[2],[scopeLabel.subtitle]));
+  }
+  if(missing.length)console.warn('kickoff deck: timeline card(s) not found on slide 17:',missing.join(', '));
+  return{xml,missing};
+}
+
+// ── "Key Project Dates" slide(s): the full schedule for one scope ──
+function kdCell(text,{sz=1200,bold=false,clr='14151A',header=false,last=false}={}){
+  const ln=(n,w,c)=>w?`<a:${n} w="${w}"><a:solidFill><a:srgbClr val="${c}"/></a:solidFill></a:${n}>`:`<a:${n} w="0"><a:noFill/></a:${n}>`;
+  const body=text?`<a:r><a:rPr lang="en-US" sz="${sz}"${bold?' b="1"':''}${header?' spc="80"':''} dirty="0"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:latin typeface="IBM Plex Sans" pitchFamily="34" charset="0"/><a:cs typeface="IBM Plex Sans" pitchFamily="34" charset="0"/></a:rPr><a:t>${docxEsc(text)}</a:t></a:r>`:'';
+  return`<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>${body}<a:endParaRPr lang="en-US" sz="${sz}" dirty="0"/></a:p></a:txBody>`
+    +`<a:tcPr marL="45720" marR="45720" marT="45720" marB="45720" anchor="ctr">${ln('lnL',0)}${ln('lnR',0)}${ln('lnT',0)}${header?ln('lnB',12700,'14151A'):(last?ln('lnB',0):ln('lnB',9525,'E4E5E9'))}<a:noFill/></a:tcPr></a:tc>`;
+}
+function kdScheduleTable(id,x,y,w,rows){
+  const c1=Math.round(w*0.62),c2=w-c1,rowH=302000;
+  const hdr=`<a:tr h="${rowH}">${kdCell('MILESTONE',{sz:900,clr:'797E88',header:true,bold:true})}${kdCell('DATE',{sz:900,clr:'797E88',header:true,bold:true})}</a:tr>`;
+  const body=rows.map((r,i)=>`<a:tr h="${rowH}">${kdCell(r.label,{bold:true,last:i===rows.length-1})}${kdCell(r.date,{clr:r.na?'797E88':'14151A',last:i===rows.length-1})}</a:tr>`).join('');
+  const h=rowH*(rows.length+1);
+  return`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="KD Schedule ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>`
+    +`<p:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>`
+    +`<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/>`
+    +`<a:tblGrid><a:gridCol w="${c1}"/><a:gridCol w="${c2}"/></a:tblGrid>${hdr}${body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+const KD_ROWS_PER_COL=20;
+function kdBuildScheduleSlides(pristine,rows,scopeLabel){
+  // Keep the page chrome (corner mark, header, footer); drop the timeline art.
+  const els=kdTopLevel(pristine);
+  let xml=pristine;
+  for(let i=els.length-1;i>=0;i--){
+    const e=els[i],o=kdSpOff(e.xml)||{x:0,y:0};
+    const keep=o.y>=9400000||(e.tag==='sp'&&o.y<2000000&&o.x<1200000)||(e.tag==='pic'&&o.y<200000);
+    if(!keep)xml=xml.slice(0,e.start)+xml.slice(e.end);
+  }
+  xml=xml.replace(/<p:timing>[\s\S]*?<\/p:timing>/,'');
+  const hs=kdHeaderShapes(xml);
+  const eyebrow='FULL SCHEDULE'+(scopeLabel?' · '+scopeLabel.eyebrow:'');
+  if(hs[0])xml=kdReplaceOnce(xml,hs[0],kdSetShapeLines(hs[0],[eyebrow]));
+  const hs1=kdHeaderShapes(xml);
+  if(hs1[1])xml=kdReplaceOnce(xml,hs1[1],kdSetShapeLines(hs1[1],['Key Project Dates']));
+  const hs2=kdHeaderShapes(xml);
+  const sub=(scopeLabel?scopeLabel.scheduleSub:'Every scheduled milestone for this project')+', as recorded in Ops Hub. A blank date is not scheduled yet.';
+  if(hs2[2])xml=kdReplaceOnce(xml,hs2[2],kdSetShapeLines(hs2[2],[sub]));
+  const list=rows.length?rows:[{label:'No milestones scheduled yet',date:'',na:false}];
+  const perPage=KD_ROWS_PER_COL*2,pages=[];
+  for(let p=0;p<list.length;p+=perPage)pages.push(list.slice(p,p+perPage));
+  return pages.map((pr,pi)=>{
+    const twoCol=pr.length>12;
+    const per=twoCol?Math.ceil(pr.length/2):pr.length;
+    const cols=twoCol?[pr.slice(0,per),pr.slice(per)]:[pr];
+    const w=twoCol?7900000:9600000,y=2286000;
+    let frames='';
+    cols.forEach((c,ci)=>{frames+=kdScheduleTable(1600+ci,914400+ci*(w+659200),y,w,c);});
+    let px=xml;
+    if(pi>0){const h=kdHeaderShapes(px);if(h[1])px=kdReplaceOnce(px,h[1],kdSetShapeLines(h[1],['Key Project Dates — Continued']));}
+    return px.replace('</p:spTree>',frames+'</p:spTree>');
+  });
+}
+// Timeline + schedule pages for every scope, in order, starting at slide 17.
+async function kdPopulateTimelineSlides(zip,pkg){
+  const pristine=await zip.file('ppt/slides/slide17.xml').async('string');
+  const scopes=pkg.soScopes&&pkg.soScopes.length?pkg.soScopes:[{so:'',shared:false,phases:pkg.timelinePhases,rows:[]}];
+  const soList=getSOList(pkg.proj);
+  let afterRid=findSlideRid(await zip.file('ppt/_rels/presentation.xml.rels').async('string'),'slide17.xml');
+  const missing=new Set();
+  for(let i=0;i<scopes.length;i++){
+    const sc=scopes[i];
+    let label=null;
+    if(sc.shared&&soList.length>1)label={eyebrow:'SOs '+soList.join(', '),subtitle:`Shared schedule for SOs ${soList.join(', ')} — key milestones, and the phases between them.`,scheduleSub:`Shared schedule for SOs ${soList.join(', ')}`};
+    else if(sc.so&&(soList.length>1||scopes.length>1))label={eyebrow:'SO '+sc.so,subtitle:`Sales Order ${sc.so} — key milestones, and the phases between them.`,scheduleSub:`Every scheduled milestone for Sales Order ${sc.so}`};
+    const tl=kdFillTimelineSlide(pristine,sc.phases,label);
+    tl.missing.forEach(m=>missing.add(m));
+    let destName='slide17.xml';
+    if(i>0){const d=await duplicateSlideAfter(zip,17,afterRid);destName=d.destName;afterRid=d.rid;}
+    zip.file('ppt/slides/'+destName,tl.xml);
+    for(const sx of kdBuildScheduleSlides(pristine,sc.rows,label)){
+      const d=await duplicateSlideAfter(zip,17,afterRid);afterRid=d.rid;
+      zip.file('ppt/slides/'+d.destName,sx);
+    }
+  }
+  return[...missing];
+}
+
+// ── Slide 4: Project Summary, one page per SO ──
+function kdParaBox(id,x,y,cx,cy,paras){
+  const ps=paras.map(p=>`<a:p><a:pPr marL="0" indent="0" algn="l"><a:spcAft><a:spcPts val="200"/></a:spcAft><a:buNone/></a:pPr><a:r>${kdRunProps(p.sz,p.bold,p.clr).replace('<a:rPr ','<a:rPr dirty="0" '+(p.spc?`spc="${p.spc}" `:''))}<a:t>${docxEsc(p.text)}</a:t></a:r></a:p>`).join('');
+  return`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="KD Key Dates ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`
+    +`<p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`
+    +`<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>${ps}</p:txBody></p:sp>`;
+}
+function kdFillSummarySlide(pristine,pkg,sum,TBC){
+  let xml=pristine;
+  const hw=sum.hardware,sc=sum.scope;
+  const hwLine1=hw.length?hw.map(h=>`${h.quantity||1} × ${h.model||TBC}`).join('; '):TBC;
+  const screens=[...new Set(hw.map(h=>String(h.screenSize||'').trim()).filter(Boolean))];
+  const hwLine2=screens.length?screens.join('; ')+' screen':TBC;
+  const power=[sc.voltage,sc.plugType].filter(Boolean).join(', ')||TBC;
+  const periphs=sc.peripherals?sc.peripherals.split(',').map(s=>s.trim()):[];
+  xml=replaceAllRuns(xml,'1 × Gen 5 High Density Locker (96 Compartments)',hwLine1);
+  xml=replaceAllRuns(xml,'15” Screen',hwLine2);
+  xml=replaceAllRuns(xml,'110v, PT(B)',power);
+  xml=replaceAllRuns(xml,'English',sc.language||TBC);
+  xml=replaceAllRuns(xml,'USB charging',periphs[0]||TBC);
+  xml=replaceAllRuns(xml,'UBIE boards',periphs.slice(1,periphs.length>3?periphs.length-1:2).join(', ')||'');
+  xml=replaceAllRuns(xml,'White lights',periphs.length>2?periphs[periphs.length-1]:'');
+  xml=replaceAllRuns(xml,'Standard Kiosk Vinyl/ Paint',sc.branding||TBC);
+  xml=replaceAllRuns(xml,'Wi-Fi',sc.connectivity||TBC);
+  xml=replaceAllRuns(xml,'Default multi-tenant hosting',sc.hosting||TBC);
+  xml=replaceAllRuns(xml,'LTL: ',(sc.shippingMethod||TBC)+': ');
+  xml=replaceAllRuns(xml,'Land',sc.shippingMode||TBC);
+  xml=replaceAllRuns(xml,'Crate ',(sc.shippingPackaging||TBC)+' ');
+  xml=replaceAllRuns(xml,'White-glove ',(sc.shippingService||TBC)+' ');
+  xml=replaceAllRuns(xml,'Workflows: Check-In / Check-Out ','Workflows: '+(sc.workflow||TBC));
+  xml=replaceAllRuns(xml,'Authentication: Employee ID','Authentication: '+(sc.authentication||TBC));
+  xml=replaceAllRuns(xml,'Vision &amp; UI Training',sc.deploymentType||TBC);
+  xml=replaceAllRuns(xml,'Relocation of existing unit to new location (address tbc)',sc.deploymentNotes||'');
+  xml=replaceAllRuns(xml,'Delivery and installation of new Kiosk','');
+  const soText=sum.so||pkg.title.projectNumber||TBC;
+  xml=replaceAllRuns(xml,'S#####',soText);
+  xml=replaceAllRuns(xml,'Client Name',pkg.title.client||TBC);
+  // Anchored: the HARDWARE and CONNECTIVITY & HOSTING card bodies are found by
+  // their headings, so each SO's page shows its own values even when the
+  // stored template no longer carries the sample text.
+  const hwBox=kdFindUnderHeading(xml,'HARDWARE');
+  if(hwBox&&hwBox.date)xml=kdReplaceOnce(xml,hwBox.date,kdSetShapeLines(hwBox.date,[hwLine1,hwLine2,power]));
+  const cnBox=kdFindUnderHeading(xml,'CONNECTIVITY & HOSTING');
+  if(cnBox&&cnBox.date)xml=kdReplaceOnce(xml,cnBox.date,kdSetShapeLines(cnBox.date,[sc.connectivity||TBC,sc.hosting||TBC]));
+  // Anchored: the SO badge (red box under the title) always shows THIS page's
+  // SO, even when the template has already been filled once.
+  if(sum.so){
+    const badge=kdTopLevel(xml).filter(e=>e.tag==='sp').map(e=>({sp:e.xml,o:kdSpOff(e.xml),t:kdSpText(e.xml)}))
+      .find(s=>s.o&&s.o.y>1600000&&s.o.y<1900000&&s.o.x<1200000&&/^S\d|#/.test(s.t));
+    if(badge&&badge.t!==sum.so)xml=kdReplaceOnce(xml,badge.sp,kdSetShapeLines(badge.sp,[sum.so]));
+  }
+  // Key dates for this SO, under the kiosk image area.
+  if(sum.phases){
+    const p=sum.phases;
+    const lbl=sum.so?(sum.sharedSchedule?`KEY DATES · SHARED SCHEDULE`:`KEY DATES · ${sum.so}`):'KEY DATES';
+    const paras=[{text:lbl,sz:900,bold:true,clr:'C8102E',spc:80},
+      {text:`Production: ${p.planogramBuild}`,sz:1000,clr:'14151A'},
+      {text:`QA / QC: ${p.qaqc}`,sz:1000,clr:'14151A'},
+      {text:`Pack & ship: ${p.packShip}`,sz:1000,clr:'14151A'},
+      {text:`Delivery: ${p.delivery}`,sz:1000,clr:'14151A'},
+      {text:`Installation / Go-live: ${p.goLive}`,sz:1000,clr:'14151A'}];
+    xml=xml.replace('</p:spTree>',kdParaBox(1550,914400,8330000,4960000,1100000,paras)+'</p:spTree>');
+  }
+  return xml;
+}
+async function kdPopulateSummarySlides(zip,pkg,TBC){
+  const pristine=await zip.file('ppt/slides/slide4.xml').async('string');
+  const sums=pkg.soSummaries&&pkg.soSummaries.length?pkg.soSummaries:[{so:'',hardware:pkg.hardware,scope:pkg.scope,phases:pkg.timelinePhases}];
+  let afterRid=findSlideRid(await zip.file('ppt/_rels/presentation.xml.rels').async('string'),'slide4.xml');
+  for(let i=0;i<sums.length;i++){
+    let dest='slide4.xml';
+    if(i>0){const d=await duplicateSlideAfter(zip,4,afterRid);dest=d.destName;afterRid=d.rid;}
+    zip.file('ppt/slides/'+dest,kdFillSummarySlide(pristine,pkg,sums[i],TBC));
+  }
+  return sums.length;
+}
+
 async function generateKickoffDeckFromTemplate(projId,soTag=''){
   const pkg=await buildProjectDocPackage(projId,soTag);
   if(!pkg){showToast('⚠ Project not found');return;}
@@ -14783,6 +15335,7 @@ async function generateKickoffDeckFromTemplate(projId,soTag=''){
   }
   const zip=await JSZip.loadAsync(buf);
   const TBC='To Be Confirmed';
+  let tlMissing=[];
   const getSlide=async n=>await zip.file(`ppt/slides/slide${n}.xml`).async('string');
   const setSlide=(n,xml)=>zip.file(`ppt/slides/slide${n}.xml`,xml);
 
@@ -14800,43 +15353,11 @@ async function generateKickoffDeckFromTemplate(projId,soTag=''){
     // slots, so the card follows the number of PEOPLE, not role assignments.
     await populateStakeholderSlides(zip,pkg,TBC);
 
-    // Slide 4 — Scope of work (every field is a unique string, safe to global-replace)
-    xml=await getSlide(4);
-    const hw=pkg.hardware;
-    // Combined multi-SO deck: prefix each hardware line with its SO so
-    // hardware from different Sales Orders is never visually merged into one
-    // indistinguishable line. Individual SO decks and single-SO projects
-    // omit the prefix — it would be redundant there.
-    const isCombinedMultiSO=!soTag&&getSOList(pkg.proj).length>1;
-    const hwLine1=hw.length?hw.map(h=>{
-      const base=`${h.quantity||1} × ${h.model||TBC}`;
-      return isCombinedMultiSO?`${h.soTag||'Shared'} — ${base}`:base;
-    }).join('; '):TBC;
-    const hwLine2=hw.length?hw.map(h=>h.screenSize||TBC).join('; '):TBC;
-    const hwLine3=hw.length?hw.map(h=>[pkg.scope.voltage,pkg.scope.plugType].filter(Boolean).join(', ')||TBC).join('; '):TBC;
-    const periphs=pkg.scope.peripherals?pkg.scope.peripherals.split(',').map(s=>s.trim()):[];
-    xml=replaceAllRuns(xml,'1 × Gen 5 High Density Locker (96 Compartments)',hwLine1);
-    xml=replaceAllRuns(xml,'15” Screen',hwLine2);
-    xml=replaceAllRuns(xml,'110v, PT(B)',hwLine3);
-    xml=replaceAllRuns(xml,'English',pkg.scope.language||TBC);
-    xml=replaceAllRuns(xml,'USB charging',periphs[0]||TBC);
-    xml=replaceAllRuns(xml,'UBIE boards',periphs[1]||'');
-    xml=replaceAllRuns(xml,'White lights',periphs[2]||'');
-    xml=replaceAllRuns(xml,'Standard Kiosk Vinyl/ Paint',pkg.scope.branding||TBC);
-    xml=replaceAllRuns(xml,'Wi-Fi',pkg.scope.connectivity||TBC);
-    xml=replaceAllRuns(xml,'Default multi-tenant hosting',pkg.scope.hosting||TBC);
-    xml=replaceAllRuns(xml,'LTL: ',(pkg.scope.shippingMethod||TBC)+': ');
-    xml=replaceAllRuns(xml,'Land',pkg.scope.shippingMode||TBC);
-    xml=replaceAllRuns(xml,'Crate ',(pkg.scope.shippingPackaging||TBC)+' ');
-    xml=replaceAllRuns(xml,'White-glove ',(pkg.scope.shippingService||TBC)+' ');
-    xml=replaceAllRuns(xml,'Workflows: Check-In / Check-Out ','Workflows: '+(pkg.scope.workflow||TBC));
-    xml=replaceAllRuns(xml,'Authentication: Employee ID','Authentication: '+(pkg.scope.authentication||TBC));
-    xml=replaceAllRuns(xml,'Vision &amp; UI Training',pkg.scope.deploymentType||TBC);
-    xml=replaceAllRuns(xml,'Relocation of existing unit to new location (address tbc)',pkg.scope.deploymentNotes||'');
-    xml=replaceAllRuns(xml,'Delivery and installation of new Kiosk','');
-    xml=replaceAllRuns(xml,'S#####',pkg.title.projectNumber||TBC);
-    xml=replaceAllRuns(xml,'Client Name',pkg.title.client||TBC);
-    setSlide(4,xml);
+    // Slide 4 — Project Summary. ONE PAGE PER SO on a multi-SO combined
+    // deck (each resolved through that SO's own config, hardware and
+    // schedule); a single page for a single-SO project or a one-SO deck.
+    // See kdPopulateSummarySlides.
+    await kdPopulateSummarySlides(zip,pkg,TBC);
 
     // Slide 12 (+ continuation slides) — every shipping site included, none dropped
     await populateShippingSlides(zip,pkg);
@@ -14852,33 +15373,11 @@ async function generateKickoffDeckFromTemplate(projId,soTag=''){
     });
     setSlide(16,xml);
 
-    // Slide 17 — Timeline. Month headers and the horizontal date-axis are
-    // removed rather than repositioned: accurately repositioning them per
-    // project's real date range is shape-geometry surgery, not text
-    // replacement, and shipping that without much more testing risks the
-    // exact "text contradicts visual position" failure this item exists to
-    // prevent. Blanking the headers removes the only textual date claim on
-    // the axis; each phase card still shows its own accurate date, and the
-    // cards stay in the template's left-to-right order, which already
-    // matches true chronological order — so no information is lost, only
-    // the (unreliable) precise date-scale implication.
-    xml=await getSlide(17);
-    const tl=pkg.timelinePhases;
-    xml=replaceAllRuns(xml,'May','');
-    xml=replaceAllRuns(xml,'June','');
-    xml=replaceAllRuns(xml,'July','');
-    xml=replaceAllRuns(xml,'August','');
-    xml=replaceAllRuns(xml,'May 14',tl.kickoff||TBC);
-    xml=replaceAllRuns(xml,'Requirements confirmed &amp; parts ordered','Requirements confirmed & parts ordered');
-    xml=replaceAllRuns(xml,'May – June',tl.uiDev||TBC);
-    xml=replaceAllRuns(xml,'May 14 – Jul 8',tl.planogramBuild||TBC);
-    xml=replaceAllRuns(xml,'Jul 16 – 24',tl.qaqc||TBC);
-    xml=replaceAllRuns(xml,'Jul 25',tl.uat||TBC);
-    xml=replaceAllRuns(xml,'Jul 26',tl.packShip||TBC);
-    xml=replaceAllRuns(xml,'Aug 12',tl.goLive||TBC);
-    xml=replaceAllRuns(xml,'Delivery Late Jul',tl.delivery||TBC);
-    xml=replaceAllRuns(xml,'Install: Early Aug',tl.installation||TBC);
-    setSlide(17,xml);
+    // Slide 17 — Timeline (+ a Key Project Dates page with the full
+    // schedule), once per schedule scope: per SO on a split multi-SO project.
+    // Cards are located by their headings, not by the template's sample
+    // text, so dates land even if the stored template has been edited.
+    tlMissing=await kdPopulateTimelineSlides(zip,pkg);
 
     // Slide 19 — Next Steps (mirror of 16, different fixed row-label set)
     xml=await getSlide(19);
@@ -14911,7 +15410,7 @@ async function generateKickoffDeckFromTemplate(projId,soTag=''){
   const a=document.createElement('a');
   a.href=url;a.download=fname;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),10000);
-  showToast('📊 Kickoff deck generated ✓ — one complete, editable file. Review flagged items before sending.');
+  showToast(tlMissing.length?('📊 Kickoff deck generated — but the template\'s timeline slide has no '+tlMissing.join(', ')+' card, so those dates are only on the Key Project Dates page.'):'📊 Kickoff deck generated ✓ — one complete, editable file. Review flagged items before sending.',tlMissing.length?7000:2500);
 }
 
 // ══════════════ WEEKLY STATUS REPORT — data layer ══════════════
@@ -15172,6 +15671,31 @@ function renderCommsTab(){
   </div>`;
 }
 
+
+// On-screen check of exactly what the deck will contain — built from the same
+// package the generator writes, so the preview and the .pptx cannot disagree.
+function kdPreviewSchedules(pkg){
+  const scopes=pkg.soScopes||[];
+  if(!scopes.length)return'';
+  const sums=pkg.soSummaries||[];
+  const cell=v=>v&&v!==KD_TBC?esc(v):`<span style="color:var(--gray-400)">${esc(v||'')}</span>`;
+  const blocks=scopes.map(sc=>{
+    const p=sc.phases;
+    const head=sc.shared&&getSOList(pkg.proj).length>1?'Shared schedule (not split by SO)':(sc.so?'SO '+esc(sc.so):'Project schedule');
+    const phaseRows=[['Kick-off',p.kickoff],['UI development',p.uiDev],['Planogram & build',p.planogramBuild],['QA / QC',p.qaqc],['UAT',p.uat],['Pack & ship',p.packShip],['Delivery',p.delivery],['Installation / Go-live',p.goLive],['Vision training',p.training]]
+      .map(([l,v])=>`<tr><td style="padding:3px 8px 3px 0;color:var(--gray-500)">${l}</td><td style="padding:3px 0">${cell(v)}</td></tr>`).join('');
+    const full=sc.rows.map(r=>`<tr><td style="padding:2px 8px 2px 0">${esc(r.label)}</td><td style="padding:2px 0;font-family:var(--mono);font-size:11px">${r.date?esc(r.date):''}</td></tr>`).join('');
+    return`<div style="flex:1;min-width:260px;border:1px solid var(--gray-100);border-radius:var(--radius);padding:10px 12px">
+      <div style="font-size:11px;font-weight:700;color:var(--red);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">${head}</div>
+      <table style="font-size:12px;border-collapse:collapse">${phaseRows}</table>
+      <details style="margin-top:6px"><summary style="cursor:pointer;font-size:11px;color:var(--gray-500)">Full schedule page — ${sc.rows.length} milestone${sc.rows.length===1?'':'s'}</summary>
+        <table style="font-size:12px;border-collapse:collapse;margin-top:4px">${full||'<tr><td style="color:var(--gray-400)">No milestones</td></tr>'}</table></details>
+    </div>`;
+  }).join('');
+  return`<div class="pp-card" style="margin-bottom:12px"><div class="pp-card-head"><span class="pp-card-title">Dates going into the deck</span>
+    <span style="font-size:10px;color:var(--gray-400)">${sums.length} Project Summary page${sums.length===1?'':'s'} · ${scopes.length} timeline${scopes.length===1?'':'s'} · blank stays blank</span></div>
+    <div class="pp-card-body" style="display:flex;gap:10px;flex-wrap:wrap">${blocks}</div></div>`;
+}
 async function renderKickoffPreview(){
   const el=document.getElementById('comms-kickoff-preview');
   if(!el||!selectedDocProjId)return;
@@ -15203,6 +15727,7 @@ async function renderKickoffPreview(){
       <b>${r.missingOptional.length} optional item(s):</b><br>${r.missingOptional.map(m=>'• '+esc(m.text)+editLink(m)).join('<br>')}
     </div>`:''}
     ${!r.missingImportant.length&&!r.missingOptional.length?`<div style="background:var(--green-bg,#f0fdf4);border:1px solid #86efac;border-radius:var(--radius);padding:10px 14px;margin-bottom:12px;font-size:12px;color:#166534">✓ All fields ready</div>`:''}
+    ${kdPreviewSchedules(pkg)}
     ${scopeLabel?`<div style="font-size:11.5px;color:var(--gray-500);margin-bottom:6px;font-weight:600">${scopeLabel}</div>`:''}
     <button onclick="generateKickoffDeckFromTemplate('${selectedDocProjId}','${selectedDocSO||''}')" style="font-size:13px;padding:9px 20px;border-radius:var(--radius);border:none;background:var(--black);color:white;cursor:pointer;font-family:var(--font);font-weight:600">⚡ Generate Complete Kickoff Deck (.pptx)</button>`;
 }
