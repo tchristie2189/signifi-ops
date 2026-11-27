@@ -419,6 +419,74 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
   #wsr-print-area{position:absolute;left:0;top:0;width:100%}
   .wsr-no-print{display:none!important}
 }
+@media(max-width:600px){
+  /* App header at phone width: let the right-hand controls drop to a second
+     row instead of pushing the page sideways. Nothing is hidden. */
+  .page-header{height:auto!important;}
+  .header-inner{flex-wrap:wrap;height:auto!important;row-gap:6px;padding-top:6px!important;padding-bottom:6px!important;}
+  .header-right{flex-wrap:wrap;gap:6px;min-width:0;width:100%;justify-content:flex-end;}
+  #global-search{width:120px!important;}
+}
+/* ── PROJECT PAGE — RESPONSIVE BY AVAILABLE WIDTH ──
+   The Project Page tab is a size container, so the layout reacts to the width
+   the page actually has (sidebar open or collapsed, half-window, phone) rather
+   than to the viewport alone. Wide: title/summary left, actions right, and the
+   actions wrap within at most half the header so the summary keeps room.
+   Narrower: summary on its own full-width row, actions below in wrapping rows. */
+#tab-projpage{container-type:inline-size;container-name:pp;}
+/* Grid tracks must be allowed to shrink below their content's natural width,
+   or one wide toolbar/table widens the whole column past the page edge. */
+.pp-grid>*,.pp-grid-tasks>*{min-width:0;}
+@container pp (max-width: 780px){.pp-grid-tasks{grid-template-columns:1fr!important;}}
+.so-sum-kv{grid-template-columns:minmax(70px,92px) minmax(0,1fr);}
+/* Project selector row: the search + dropdown pair keeps a usable minimum and
+   the row wraps, instead of squeezing the search box under "Include completed". */
+#tab-projpage .proj-sel-bar{flex-wrap:wrap;row-gap:8px;}
+#tab-projpage .proj-sel-bar>div:first-of-type{min-width:min(360px,100%)!important;}
+#tab-projpage #pp-proj-search{flex:0 1 170px!important;min-width:90px;}
+.pp-header .pp-hdr-main{flex:1 1 360px;min-width:0;}
+.pp-header .pp-hdr-actions{flex:0 1 auto!important;max-width:52%;min-width:0;}
+.pp-header .pp-hdr-btns button,.pp-header .pp-hdr-actions>button{min-height:30px;}
+.pp-meta>span{max-width:100%;}
+.pp-so-panel{max-width:min(620px,100%)!important;box-sizing:border-box;}
+.pp-so-panel-head{flex-wrap:wrap;row-gap:6px;}
+.pp-so-panel-head input{min-width:0;max-width:100%;}
+@container pp (max-width: 960px){
+  .pp-header{flex-direction:column;align-items:stretch;}
+  .pp-header .pp-hdr-main{flex:none;width:100%;}
+  .pp-header .pp-hdr-actions{max-width:none;width:100%;flex-direction:row!important;flex-wrap:wrap;align-items:stretch!important;gap:6px!important;padding-top:12px;border-top:1px solid #2a2a2a;}
+  .pp-header .pp-hdr-btns{display:contents;}
+  .pp-header .pp-hdr-actions button{flex:1 1 auto;min-height:36px;}
+  .pp-grid{grid-template-columns:1fr!important;}
+  .proj-sel-bar{flex-wrap:wrap;row-gap:8px;}
+  .proj-sel-bar>div:first-of-type{flex:1 1 100%!important;}
+  .proj-sel-bar select{flex:1 1 140px;min-width:0;}
+}
+@container pp (max-width: 560px){
+  .pp-header{padding:16px;}
+  .pp-header .pp-hdr-actions button{flex:1 1 calc(50% - 6px);white-space:normal!important;}
+  .pp-so-panel-head input{flex:1 1 100%;margin-left:0!important;width:auto!important;}
+  .pp-card-head{flex-wrap:wrap;gap:4px;}
+  .pp-card-body{overflow-x:auto;}
+  .pp-title{font-size:18px;}
+}
+/* ── SO PUSH PREVIEW / REPORT ── */
+.sop-src{font-size:13px;margin-bottom:6px;}
+.sop-sum{font-size:12px;color:var(--gray-600);margin-bottom:10px;}
+.sop-so{border:1px solid var(--gray-100);border-radius:var(--radius);margin-bottom:8px;overflow:hidden;}
+.sop-so-head{font-size:12px;font-weight:700;color:var(--red);padding:6px 10px;background:var(--gray-50);border-bottom:1px solid var(--gray-100);}
+.sop-tbl{width:100%;border-collapse:collapse;font-size:12px;}
+.sop-tbl th{text-align:left;font-size:10px;color:var(--gray-400);font-weight:600;text-transform:uppercase;padding:5px 10px;}
+.sop-tbl td{padding:5px 10px;border-top:1px solid var(--gray-50);vertical-align:top;}
+.sop-d{font-family:var(--mono);font-size:11px;white-space:nowrap;}
+.sop-note{font-size:11px;color:var(--gray-500);padding:2px 0;}
+.sop-so>.sop-note{padding:6px 10px;}
+.sop-warn{font-size:11.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius);padding:7px 10px;margin-bottom:8px;}
+.sop-add{display:flex;gap:8px;align-items:flex-start;font-size:12px;background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius);padding:8px 10px;margin-top:6px;cursor:pointer;}
+.sop-ok{font-size:12.5px;color:var(--success);}
+.sop-neutral{font-size:12.5px;color:var(--gray-500);}
+.sop-fail{font-size:12.5px;color:var(--red);background:var(--red-light);border-radius:var(--radius);padding:7px 10px;}
+.sop-fail ul{margin:4px 0 0 18px;padding:0;}
 /* ── INTAKE — ONE SECTION PER SO ── */
 .intake-hint{font-size:10px;color:var(--gray-400);font-weight:400;text-transform:none;letter-spacing:0;}
 .intake-so{border:1px solid var(--gray-200);border-left:3px solid var(--red);border-radius:var(--radius-lg);background:var(--white);margin-bottom:10px;overflow:hidden;}
@@ -11037,34 +11105,330 @@ async function applySplitMilestonesBySO(projId){
   msoReset(projId);
   await loadAll();
 }
-async function pushSODatesToAll(projId,fromSO){
-  const proj=projects.find(p=>p.id===projId);
-  if(!proj)return;
-  const soList=getSOList(proj);
-  const otherSOs=soList.filter(s=>s!==fromSO);
-  if(!otherSOs.length)return;
-  const soPreview=otherSOs.length<=8?otherSOs.join(', '):otherSOs.slice(0,8).join(', ')+' … +'+(otherSOs.length-8)+' more';
-  if(!confirm('Copy ALL dates from SO '+fromSO+' to the other '+otherSOs.length+' SO'+(otherSOs.length===1?'':'s')+' on this project?\n\n'
-    +soPreview+'\n\nThis overwrites every matching milestone date on those SOs.'))return;
-  const sourceMs=milestones.filter(m=>m.project_id===projId&&m.so_tag===fromSO);
-  let updated=0;
-  for(const so of otherSOs){
-    const targetMs=milestones.filter(m=>m.project_id===projId&&m.so_tag===so);
-    for(const src of sourceMs){
-      if(!src.date)continue;
-      // Match by BOTH key and label to handle duplicate keys (e.g. multiple 'arrival' milestones)
-      const tgt=targetMs.find(m=>m.key===src.key&&m.label===src.label)
-               ||targetMs.find(m=>m.label===src.label)
-               ||targetMs.find(m=>m.key===src.key);
-      if(tgt){
-        const{error}=await sb.from('milestones').update({date:src.date,changed_by:currentUserName,changed_at:new Date().toISOString()}).eq('id',tgt.id);
-        if(!error){tgt.date=src.date;updated++;await syncMsDateToVinyl(tgt,src.date);}
-      }
+// ══════════════ SO MILESTONE PUSH ENGINE ══════════════
+// ONE engine behind every SO→SO date push:
+//   • SO header "Push to all" / "Push to all SOs"  → soPushOpenWholeSO
+//   • Edit modal "Push to all SOs" (one milestone) → saveEditMsPushToAllSOs
+//   • "Push to all SOs →" prompt after a save      → soPushOpenForMilestone
+//   • All SO Milestones "Match all" (one row)       → soPushOpenMatchRow
+//   • All SO Milestones "Match all milestones"      → soPushOpenWholeSO
+// Every path goes plan → preview → confirm → checked writes → report → reload.
+//
+// IDENTITY. A milestone on another SO is "the same milestone" when it has the
+// same key AND the same label (case/whitespace-insensitive). Keys repeat
+// within an SO — three 'arrival' rows (Parts ordering start / Parts arrival /
+// Inventory pick), many 'other' rows (UI start, Planogram…) — so a key alone
+// never identifies a row. The one relaxation: a renamed milestone whose key
+// appears exactly once on the source SO AND once on the target SO (and is not
+// one of the shared keys 'other'/'arrival') is still the same milestone; the
+// preview says its label differs. Anything else that can't be pinned to one
+// row is shown as needing attention and is never written.
+//
+// SO TAGS. Older rows can carry a tag with stray spaces or different case
+// (" S22918", "s22918"). Tags are compared normalised, so those rows are
+// found; their stored tag is left exactly as it is.
+const SO_PUSH_SHARED_KEYS=['other','arrival'];
+function soTagNorm(v){return String(v==null?'':v).replace(/[\s\u00a0]+/g,'').toUpperCase();}
+function soPushIdent(key,label){return(key||'')+'|'+normLabel(label);}
+function soPushRowsFor(projId,so){const n=soTagNorm(so);return milestones.filter(m=>m.project_id===projId&&m.so_tag&&soTagNorm(m.so_tag)===n);}
+function soPushCanonicalSO(proj,tag){const n=soTagNorm(tag);return getSOList(proj).find(s=>soTagNorm(s)===n)||'';}
+// Why a push can't run at all on this project (or null if it can).
+function soPushBlocker(proj){
+  if(!proj)return{title:'Project not found',body:'Reload the page and try again.'};
+  const list=getSOList(proj);
+  if(list.length<2)return{title:'Only one SO on this project',body:'<strong>'+esc(proj.name)+'</strong> has '+(list.length?'one SO ('+esc(list[0])+')':'no SO number yet')+', so there is no other SO to push dates to. Edit the date directly instead.'};
+  const tagged=milestones.filter(m=>m.project_id===proj.id&&m.so_tag&&String(m.so_tag).trim());
+  if(!tagged.length)return{title:'Milestones aren\'t split by SO yet',split:true,body:'<strong>'+esc(proj.name)+'</strong> has '+list.length+' SOs ('+esc(list.join(', '))+') but one shared set of milestones. A push needs each SO to have its own milestones — otherwise there is nothing separate to copy a date to. Split the milestones by SO first; every SO starts with the current shared dates.'};
+  return null;
+}
+function soPushShowBlocker(proj,b){
+  document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:460px" onclick="event.stopPropagation()">
+    <div class="modal-head"><span class="modal-title">📅 ${esc(b.title)}</span><button class="modal-close" onclick="closeModal()">×</button></div>
+    <div style="padding:16px;font-size:13px;color:var(--gray-600);line-height:1.6">${b.body}</div>
+    <div class="modal-actions"><button class="btn" onclick="closeModal()">Close</button>${b.split&&proj?`<button class="btn btn-primary" onclick="closeModal();splitMilestonesBySO('${proj.id}')">⚡ Split by SO now</button>`:''}</div>
+  </div></div>`;
+}
+// Builds the full plan. Reads only; writes nothing.
+//   sources: [{ms, identLabel, newDate}] — identLabel is the label the source
+//   had BEFORE any edit in this action, so renaming + pushing still matches.
+function soPushBuildPlan(proj,fromSO,sources,opts={}){
+  const list=getSOList(proj);
+  const fromCanon=soPushCanonicalSO(proj,fromSO)||fromSO;
+  const targets=list.filter(s=>soTagNorm(s)!==soTagNorm(fromCanon));
+  const srcRows=soPushRowsFor(proj.id,fromCanon);
+  const srcIdentCount={},srcKeyCount={};
+  srcRows.forEach(m=>{const k=soPushIdent(m.key,m.label);srcIdentCount[k]=(srcIdentCount[k]||0)+1;srcKeyCount[m.key]=(srcKeyCount[m.key]||0)+1;});
+  // A source renamed in this action counts under its pre-edit label. Only the
+  // stored row matters: if it was already saved with the new label (the
+  // prompt after "Save this SO"), move its count back to the old label.
+  sources.forEach(s=>{
+    if(s.identLabel==null)return;
+    const real=srcRows.find(m=>m.id===s.ms.id);
+    if(!real||normLabel(real.label)===normLabel(s.identLabel))return;
+    const now=soPushIdent(real.key,real.label),was=soPushIdent(real.key,s.identLabel);
+    srcIdentCount[now]=(srcIdentCount[now]||1)-1;srcIdentCount[was]=(srcIdentCount[was]||0)+1;
+  });
+  const srcIdents=new Set(Object.keys(srcIdentCount).filter(k=>srcIdentCount[k]>0));
+  const plan={projId:proj.id,projName:proj.name,fromSO:fromCanon,targets,soResults:[],orphanTags:[],sourceEdit:opts.sourceEdit||null,mode:opts.mode||'all'};
+  // Tags on this project's rows that match no listed SO — reported, never written.
+  const listed=new Set(list.map(soTagNorm));
+  plan.orphanTags=[...new Set(milestones.filter(m=>m.project_id===proj.id&&m.so_tag&&String(m.so_tag).trim()&&!listed.has(soTagNorm(m.so_tag))).map(m=>m.so_tag))];
+  targets.forEach(so=>{
+    const tRows=soPushRowsFor(proj.id,so);
+    const res={so,rows:[],soMissing:!tRows.length,legacyTags:[...new Set(tRows.filter(m=>m.so_tag!==so).map(m=>JSON.stringify(m.so_tag)))]};
+    plan.soResults.push(res);
+    if(!tRows.length)return;
+    res.rows=soPushMatch(sources,tRows,{srcIdentCount,srcKeyCount,srcIdents,fromName:'SO '+fromCanon,toName:'SO '+so,allowAdd:true});
+  });
+  return plan;
+}
+// Matches each source milestone to exactly one row in a target's rows, or
+// says why it can't. Shared by SO pushes and child-project pushes.
+function soPushMatch(sources,tRows,ctx){
+  const{srcIdentCount,srcKeyCount,srcIdents,fromName,toName,allowAdd}=ctx;
+  const tByIdent={},tByKey={};
+  tRows.forEach(m=>{(tByIdent[soPushIdent(m.key,m.label)]=tByIdent[soPushIdent(m.key,m.label)]||[]).push(m);(tByKey[m.key]=tByKey[m.key]||[]).push(m);});
+  return sources.map(s=>{
+    const label=s.identLabel!=null?s.identLabel:s.ms.label;
+    const ident=soPushIdent(s.ms.key,label);
+    const row={srcId:s.ms.id,key:s.ms.key,label:s.ms.label,identLabel:label,newDate:s.newDate,status:'',tgt:null,note:''};
+    if((srcIdentCount[ident]||0)>1){row.status='ambiguous';row.note=fromName+' has '+srcIdentCount[ident]+' "'+label+'" milestones — remove the duplicate first.';return row;}
+    const exact=tByIdent[ident]||[];
+    if(exact.length>1){row.status='ambiguous';row.note=toName+' has '+exact.length+' "'+label+'" milestones — remove the duplicate first.';return row;}
+    let tgt=exact[0]||null;
+    if(!tgt){
+      const unclaimed=(tByKey[s.ms.key]||[]).filter(m=>!srcIdents.has(soPushIdent(m.key,m.label)));
+      const keyUnique=!SO_PUSH_SHARED_KEYS.includes(s.ms.key)&&(srcKeyCount[s.ms.key]||0)===1&&(tByKey[s.ms.key]||[]).length===1&&unclaimed.length===1;
+      if(keyUnique){tgt=unclaimed[0];row.note='Label differs on '+toName+': "'+tgt.label+'" — date only, label kept.';}
+      else if(!unclaimed.length){row.status='missing';row.addable=!!allowAdd;row.note=toName+' has no "'+label+'" milestone'+(allowAdd?'.':' — not added; add it on that project if it should have one.');return row;}
+      else{row.status='ambiguous';row.note=toName+' has no "'+label+'" but has '+unclaimed.length+' other unmatched '+s.ms.key+' milestone'+(unclaimed.length>1?'s':'')+' ('+unclaimed.map(m=>'"'+m.label+'"').join(', ')+'). Rename the matching one to "'+label+'" so the push can tell which it is.';return row;}
+    }
+    row.tgt=tgt;row.oldDate=tgt.date||'';
+    if(tgt.not_applicable){row.status='na';row.note='Marked N/A on '+toName+' — left unchanged.';return row;}
+    if((tgt.date||'')===(s.newDate||'')){row.status='same';return row;}
+    row.status='update';
+    if(isMilestoneEffectivelyDone(tgt))row.note=(row.note?row.note+' ':'')+'Already complete — completion is kept.';
+    return row;
+  });
+}
+function soPushSourceCounts(rows){
+  const srcIdentCount={},srcKeyCount={};
+  rows.forEach(m=>{const k=soPushIdent(m.key,m.label);srcIdentCount[k]=(srcIdentCount[k]||0)+1;srcKeyCount[m.key]=(srcKeyCount[m.key]||0)+1;});
+  return{srcIdentCount,srcKeyCount,srcIdents:new Set(Object.keys(srcIdentCount))};
+}
+// ── CHILD-PROJECT "Match all" (campaign masters) ──
+// Same plan → preview → checked writes → per-child report as SO pushes; the
+// targets are the master's child projects instead of SO-tagged rows.
+function campaignChildName(c){return c.so_number||c.name;}
+function campaignPushOpen(masterId,sourceName,key,label){
+  const master=projects.find(p=>p.id===masterId);
+  const children=master?getChildren(masterId):[];
+  if(!master||children.length<2){soPushShowBlocker(master,{title:'Nothing to match',body:'This project needs at least two child projects to match dates between.'});return;}
+  const srcChild=children.find(c=>campaignChildName(c)===sourceName)||children[0];
+  const srcRows=milestones.filter(m=>m.project_id===srcChild.id);
+  let sources;
+  if(key!=null){
+    const hits=srcRows.filter(m=>soPushIdent(m.key,m.label)===soPushIdent(key,label));
+    if(hits.length!==1){soPushShowBlocker(master,{title:hits.length?'Duplicate milestone on '+campaignChildName(srcChild):'Not on '+campaignChildName(srcChild),body:hits.length?esc(campaignChildName(srcChild))+' has '+hits.length+' "'+esc(label)+'" milestones. Remove the duplicate first so the push knows which date to copy.':esc(campaignChildName(srcChild))+' has no "'+esc(label)+'" milestone to copy from.'});return;}
+    sources=hits;
+  } else sources=srcRows;
+  sources=sources.filter(m=>!m.not_applicable&&kdIsoDate(m.date)).map(m=>({ms:m,identLabel:null,newDate:kdIsoDate(m.date)}));
+  if(!sources.length){soPushShowBlocker(master,{title:'No date to push',body:esc(campaignChildName(srcChild))+' has no '+(key!=null?'date for "'+esc(label)+'"':'dated milestones')+' to copy.'});return;}
+  const counts=soPushSourceCounts(srcRows);
+  const fromName=campaignChildName(srcChild);
+  const targets=children.filter(c=>c.id!==srcChild.id);
+  const plan={projId:master.id,projName:master.name,fromSO:fromName,unit:'Child project',targets:targets.map(campaignChildName),soResults:[],orphanTags:[],sourceEdit:null,mode:key!=null?'single':'all'};
+  targets.forEach(c=>{
+    const tRows=milestones.filter(m=>m.project_id===c.id);
+    const name=campaignChildName(c);
+    const res={so:name,childId:c.id,rows:[],soMissing:!tRows.length,legacyTags:[]};
+    plan.soResults.push(res);
+    if(!tRows.length)return;
+    res.rows=soPushMatch(sources,tRows,{...counts,fromName,toName:name,allowAdd:false});
+  });
+  soPushShowPreview(plan);
+}
+function soPushCounts(plan){
+  const c={update:0,same:0,missing:0,addable:0,ambiguous:0,na:0,soMissing:0};
+  plan.soResults.forEach(r=>{if(r.soMissing)c.soMissing++;r.rows.forEach(x=>{c[x.status]=(c[x.status]||0)+1;if(x.status==='missing'&&x.addable)c.addable++;});});
+  return c;
+}
+let soPushPending=null;
+function soPushShowPreview(plan){
+  soPushPending=plan;
+  const c=soPushCounts(plan);
+  const pill=(t,bg,fg)=>`<span style="font-size:10px;font-weight:700;padding:1px 7px;border-radius:8px;background:${bg};color:${fg};white-space:nowrap">${t}</span>`;
+  const ST={update:pill('WILL CHANGE','var(--blue-bg)','var(--blue)'),same:pill('ALREADY SAME','var(--gray-100)','var(--gray-500)'),
+    missing:pill('MISSING','#fffbeb','#92400e'),ambiguous:pill('NEEDS ATTENTION','var(--red-light)','var(--red)'),na:pill('N/A — KEPT','var(--gray-100)','var(--gray-500)')};
+  const showSame=plan.mode==='single';
+  const U=plan.unit||'SO';
+  const soBlocks=plan.soResults.map(r=>{
+    if(r.soMissing)return r.childId
+      ?`<div class="sop-so"><div class="sop-so-head">${U} ${esc(r.so)} ${pill('NO MILESTONES','#fffbeb','#92400e')}</div><div class="sop-note">This child project has no milestones yet, so nothing can be pushed to it.</div></div>`
+      :`<div class="sop-so"><div class="sop-so-head">SO ${esc(r.so)} ${pill('NO MILESTONES','#fffbeb','#92400e')}</div>
+      <div class="sop-note">This SO has no milestones of its own yet, so nothing can be pushed to it. Use <a href="javascript:void(0)" onclick="closeModal();addMissingSOMilestones('${plan.projId}','${escJsAttr(r.so)}')">Add missing SO milestones</a> first (it copies the full milestone set, dates blank), then push again.</div></div>`;
+    const rows=r.rows.filter(x=>showSame||x.status!=='same');
+    const sameN=r.rows.filter(x=>x.status==='same').length;
+    return`<div class="sop-so"><div class="sop-so-head">${U} ${esc(r.so)}${r.legacyTags.length?` <span style="font-size:10px;color:var(--gray-400);font-weight:400">(some rows stored as ${esc(r.legacyTags.join(', '))} — matched, tag left as stored)</span>`:''}</div>
+      ${rows.length?`<table class="sop-tbl"><tr><th>Milestone</th><th>Current</th><th>Proposed</th><th></th></tr>${rows.map(x=>`<tr>
+        <td>${esc(x.tgt?x.tgt.label:x.identLabel)}${x.note?`<div class="sop-note">${esc(x.note)}</div>`:''}</td>
+        <td class="sop-d">${x.tgt?(x.oldDate?fmt(x.oldDate):'—'):'<span style="color:var(--gray-300)">no row</span>'}</td>
+        <td class="sop-d">${x.status==='update'||x.status==='missing'?'<strong>'+fmt(x.newDate)+'</strong>':(x.status==='same'?fmt(x.newDate):'—')}</td>
+        <td>${ST[x.status]||''}</td></tr>`).join('')}</table>`:''}
+      ${!showSame&&sameN?`<div class="sop-note">${sameN} milestone${sameN===1?'':'s'} already match${sameN===1?'es':''} ${U} ${esc(plan.fromSO)} — unchanged.</div>`:''}
+    </div>`;
+  }).join('');
+  const src=plan.sourceEdit;
+  const srcLine=src?`<div class="sop-src">Source <strong>SO ${esc(plan.fromSO)}</strong>: ${esc(src.newLabel)} ${src.oldDate?fmt(src.oldDate)+' → ':''}<strong>${fmt(src.newDate)}</strong> <span style="color:var(--gray-400)">(saved first)</span></div>`
+    :`<div class="sop-src">Source <strong>${U} ${esc(plan.fromSO)}</strong> → ${plan.targets.length} target ${U==='SO'?'SO':'child project'}${plan.targets.length===1?'':'s'}: ${esc(plan.targets.join(', '))}</div>`;
+  const willWrite=c.update+(src?1:0);
+  document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:min(96vw,720px);max-height:88vh;overflow-y:auto" onclick="event.stopPropagation()">
+    <div class="modal-head"><span class="modal-title">📅 Review push — ${esc(plan.projName)}</span><button class="modal-close" onclick="closeModal()">×</button></div>
+    <div style="padding:14px 16px">
+      ${srcLine}
+      <div class="sop-sum">${c.update} will change · ${c.same} already same${c.missing?` · <span style="color:#92400e">${c.missing} missing</span>`:''}${c.ambiguous?` · <span style="color:var(--red)">${c.ambiguous} need attention</span>`:''}${c.na?` · ${c.na} N/A kept`:''}${c.soMissing?` · <span style="color:#92400e">${c.soMissing} ${U==='SO'?'SO':'child project'}${c.soMissing===1?'':'s'} without milestones</span>`:''}</div>
+      ${plan.orphanTags.length?`<div class="sop-warn">Rows tagged ${esc(plan.orphanTags.join(', '))} don't belong to any SO on this project, so they are not touched. Review them under Settings → Ghost SOs.</div>`:''}
+      ${soBlocks}
+      ${c.addable?`<label class="sop-add"><input type="checkbox" id="sop-add-missing"> Also add the ${c.addable} missing milestone${c.addable===1?'':'s'} to ${c.addable===1?'its':'their'} SO with the pushed date (same key and label as SO ${esc(plan.fromSO)}).</label>`:''}
+      <div class="sop-note" style="margin-top:8px">Only the dates listed as <em>will change</em> are written. Labels, completion, N/A and every other milestone stay as they are. Each change is recorded in milestone history.</div>
+    </div>
+    <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="soPushApply()" ${!willWrite&&!c.addable?'disabled':''}>${src?'Save & push':'Push'} ${c.update} date${c.update===1?'':'s'} →</button></div>
+  </div></div>`;
+}
+// The only function that writes. Every write is checked; local state changes
+// only after its own write succeeds; the result is reported per SO.
+async function soPushApply(){
+  const plan=soPushPending;if(!plan){closeModal();return;}
+  soPushPending=null;
+  const addMissing=!!document.getElementById('sop-add-missing')?.checked;
+  const report={src:null,perSO:[],historyFailed:0};
+  const now=()=>new Date().toISOString();
+  closeModal();showToast('Pushing dates…',8000);
+  // 1. Source edit (edit-modal path) is saved first; if it fails, nothing else runs.
+  if(plan.sourceEdit){
+    const s=plan.sourceEdit,ms=milestones.find(m=>m.id===s.id);
+    const upd={label:s.newLabel,date:s.newDate||null,not_applicable:false,changed_by:currentUserName,changed_at:now()};
+    if(!ms?.original_date&&s.newDate)upd.original_date=s.newDate;
+    const{error}=await sb.from('milestones').update(upd).eq('id',s.id);
+    if(error){
+      report.src={ok:false,msg:error.message};
+      soPushShowReport(plan,report,true);await loadAll();return;
+    }
+    if(ms)Object.assign(ms,{label:s.newLabel,date:s.newDate,not_applicable:false});
+    report.src={ok:true};
+    if(s.oldDate!==s.newDate){
+      const{error:hErr}=await sb.from('milestone_history').insert({milestone_id:s.id,project_id:plan.projId,old_date:s.oldDate||null,new_date:s.newDate,changed_by:currentUserName,reason:s.reason||null});
+      if(hErr)report.historyFailed++;
+      await logActivity('updated date',s.newLabel,s.newLabel,plan.projId,s.oldDate||null,s.newDate);
+      if(ms)await syncMsDateToVinyl(ms,s.newDate);
     }
   }
-  showToast('Pushed '+updated+' dates to '+otherSOs.length+' other SOs ✓');
+  // 2. Targets, SO by SO.
+  for(const r of plan.soResults){
+    const out={so:r.so,childId:r.childId||null,updated:[],added:[],failed:[],skipped:0,soMissing:r.soMissing};
+    report.perSO.push(out);
+    for(const x of r.rows){
+      if(x.status==='update'){
+        // Re-check live state: the row must still exist and still be the date we previewed.
+        const live=milestones.find(m=>m.id===x.tgt.id);
+        if(!live){out.failed.push(x.tgt.label+': row no longer exists');continue;}
+        if((live.date||'')!==(x.oldDate||'')){out.failed.push(x.tgt.label+': changed by someone else since the preview — not overwritten');continue;}
+        const patch={date:x.newDate,changed_by:currentUserName,changed_at:now()};
+        if(!live.original_date&&live.date)patch.original_date=live.date;
+        const{error}=await sb.from('milestones').update(patch).eq('id',live.id);
+        if(error){out.failed.push(live.label+': '+error.message);continue;}
+        const old=live.date;Object.assign(live,patch);
+        out.updated.push(live.label);
+        const{error:hErr}=await sb.from('milestone_history').insert({milestone_id:live.id,project_id:live.project_id||plan.projId,old_date:old||null,new_date:x.newDate,changed_by:currentUserName,reason:'Pushed from '+(plan.unit||'SO')+' '+plan.fromSO});
+        if(hErr)report.historyFailed++;
+        await syncMsDateToVinyl(live,x.newDate);
+      } else if(x.status==='missing'&&x.addable&&addMissing){
+        const src=milestones.find(m=>m.id===x.srcId);
+        const row=r.childId?{project_id:r.childId,key:x.key,label:x.identLabel,date:x.newDate||null,changed_by:currentUserName}
+          :{project_id:plan.projId,key:x.key,label:x.identLabel,date:x.newDate||null,so_tag:r.so,changed_by:currentUserName};
+        const{data,error}=await sb.from('milestones').insert(row).select().single();
+        if(error){out.failed.push('Add "'+x.identLabel+'": '+error.message);continue;}
+        if(data)milestones.push(data);
+        out.added.push(x.identLabel);
+      } else if(x.status!=='same')out.skipped++;
+    }
+  }
+  const anyFail=report.perSO.some(o=>o.failed.length);
+  const total=report.perSO.reduce((s,o)=>s+o.updated.length+o.added.length,0);
+  await logActivity(plan.unit&&plan.unit!=='SO'?'matched child project dates':'pushed SO dates',plan.fromSO,(plan.unit||'SO')+' '+plan.fromSO+' → '+plan.targets.join(', '),plan.projId,null,total+' updated'+(anyFail?', with failures':''));
+  // 3. Reload so the screen shows what was actually saved.
   await loadAll();
+  if(currentTab==='projpage'&&typeof renderProjPageBody==='function'&&ppProjId===plan.projId)renderProjPageBody(plan.projId);
+  soPushShowReport(plan,report,false);
 }
+function soPushShowReport(plan,report,srcFailed){
+  const lines=[];
+  if(srcFailed){
+    lines.push(`<div class="sop-fail">✗ SO ${esc(plan.fromSO)} — "${esc(plan.sourceEdit.newLabel)}" could not be saved: ${esc(report.src.msg)}. Nothing was pushed to any other SO.</div>`);
+  } else {
+    if(report.src)lines.push(`<div class="sop-ok">✓ SO ${esc(plan.fromSO)} — "${esc(plan.sourceEdit.newLabel)}" saved.</div>`);
+    report.perSO.forEach(o=>{
+      const ok=o.updated.length+o.added.length;
+      const bits=[];
+      if(o.updated.length)bits.push(o.updated.length+' date'+(o.updated.length===1?'':'s')+' updated');
+      if(o.added.length)bits.push(o.added.length+' milestone'+(o.added.length===1?'':'s')+' added');
+      if(o.skipped)bits.push(o.skipped+' not changed (see preview notes)');
+      const U=o.childId?'Child project':'SO';
+      if(o.soMissing){lines.push(`<div class="sop-warn">– ${U} ${esc(o.so)} — not changed: it has no milestones${o.childId?'':' of its own'} yet. Add its milestones, then push again.</div>`);return;}
+      if(o.failed.length)lines.push(`<div class="sop-fail">✗ ${U} ${esc(o.so)} — ${bits.length?bits.join(', ')+'; ':''}${o.failed.length} failed:<ul>${o.failed.map(f=>'<li>'+esc(f)+'</li>').join('')}</ul></div>`);
+      else lines.push(`<div class="${ok?'sop-ok':'sop-neutral'}">${ok?'✓':'–'} ${U} ${esc(o.so)} — ${bits.join(', ')||'nothing to change'}</div>`);
+    });
+  }
+  if(report.historyFailed)lines.push(`<div class="sop-warn">${report.historyFailed} history entr${report.historyFailed===1?'y':'ies'} could not be written. The dates themselves were saved.</div>`);
+  const failed=srcFailed||report.perSO.some(o=>o.failed.length);
+  const partial=!failed&&report.perSO.some(o=>o.soMissing||o.skipped);
+  const title=failed?'⚠ Push finished with failures':partial?'✓ Push complete — some items not changed':'✓ Push complete';
+  document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:min(96vw,560px);max-height:85vh;overflow-y:auto" onclick="event.stopPropagation()">
+    <div class="modal-head"><span class="modal-title">${title}</span><button class="modal-close" onclick="closeModal()">×</button></div>
+    <div style="padding:14px 16px;display:flex;flex-direction:column;gap:6px">${lines.join('')}
+      ${failed?'<div class="sop-note">The screen has been reloaded from the database, so it shows exactly what was saved. Fix the cause and run the push again — already-matching dates are skipped.</div>':''}</div>
+    <div class="modal-actions"><button class="btn btn-primary" onclick="closeModal()">Done</button></div>
+  </div></div>`;
+  showToast(failed?'⚠ Push finished with failures — see the summary':partial?'Dates pushed — some items not changed, see the summary':'✓ Dates pushed',failed||partial?6000:2500);
+}
+
+// ── Entry points ──
+// Whole SO: every dated (not N/A) milestone on the source SO.
+function soPushOpenWholeSO(projId,fromSO){
+  const proj=projects.find(p=>p.id===projId);
+  const b=soPushBlocker(proj);if(b){soPushShowBlocker(proj,b);return;}
+  const from=soPushCanonicalSO(proj,fromSO);
+  if(!from){soPushShowBlocker(proj,{title:'Unknown source SO',body:'SO "'+esc(fromSO)+'" is not on this project\'s SO list ('+esc(getSOList(proj).join(', '))+').'});return;}
+  const rows=soPushRowsFor(projId,from);
+  if(!rows.length){soPushShowBlocker(proj,{title:'SO '+from+' has no milestones',body:'There is nothing on SO '+esc(from)+' to push. Pick a source SO that has milestones.'});return;}
+  const sources=rows.filter(m=>!m.not_applicable&&kdIsoDate(m.date)).map(m=>({ms:m,identLabel:null,newDate:kdIsoDate(m.date)}));
+  if(!sources.length){soPushShowBlocker(proj,{title:'No dates on SO '+from,body:'None of SO '+esc(from)+'\'s milestones has a date yet, so there is nothing to push.'});return;}
+  soPushShowPreview(soPushBuildPlan(proj,from,sources,{mode:'all'}));
+}
+// One milestone that is already saved (e.g. the prompt after "Save this SO").
+function soPushOpenForMilestone(msId,identLabel){
+  const ms=milestones.find(m=>m.id===msId);
+  const proj=ms?projects.find(p=>p.id===ms.project_id):null;
+  const b=soPushBlocker(proj);if(b){soPushShowBlocker(proj,b);return;}
+  if(!ms.so_tag||!soPushCanonicalSO(proj,ms.so_tag)){soPushShowBlocker(proj,{title:'This milestone isn\'t on a listed SO',body:'"'+esc(ms.label)+'" has '+(ms.so_tag?'SO tag "'+esc(ms.so_tag)+'", which is not on this project\'s SO list':'no SO tag')+', so the push can\'t tell which SO it belongs to.'});return;}
+  if(!kdIsoDate(ms.date)||ms.not_applicable){soPushShowBlocker(proj,{title:'No date to push',body:'"'+esc(ms.label)+'" has no date (or is N/A) on SO '+esc(ms.so_tag)+'.'});return;}
+  soPushShowPreview(soPushBuildPlan(proj,ms.so_tag,[{ms,identLabel:identLabel||null,newDate:kdIsoDate(ms.date)}],{mode:'single'}));
+}
+// All SO Milestones "Match all" on one row: source SO + key + label, explicit.
+function soPushOpenMatchRow(projId,fromSO,key,label){
+  const proj=projects.find(p=>p.id===projId);
+  const b=soPushBlocker(proj);if(b){soPushShowBlocker(proj,b);return;}
+  const rows=soPushRowsFor(projId,fromSO).filter(m=>soPushIdent(m.key,m.label)===soPushIdent(key,label));
+  if(rows.length!==1){soPushShowBlocker(proj,{title:rows.length?'Duplicate milestone on SO '+fromSO:'Not on SO '+fromSO,body:rows.length?'SO '+esc(fromSO)+' has '+rows.length+' "'+esc(label)+'" milestones. Remove the duplicate first so the push knows which date to copy.':'SO '+esc(fromSO)+' has no "'+esc(label)+'" milestone to copy from.'});return;}
+  const ms=rows[0];
+  if(!kdIsoDate(ms.date)||ms.not_applicable){soPushShowBlocker(proj,{title:'No date to push',body:'"'+esc(label)+'" has no date (or is N/A) on SO '+esc(fromSO)+'.'});return;}
+  soPushShowPreview(soPushBuildPlan(proj,fromSO,[{ms,identLabel:null,newDate:kdIsoDate(ms.date)}],{mode:'single'}));
+}
+
+// SO header "Push to all" — every dated milestone on this SO, via the push
+// engine (preview → checked writes → per-SO report → reload).
+function pushSODatesToAll(projId,fromSO){soPushOpenWholeSO(projId,fromSO);}
 function openEditMs(id,label,date,soTag,projId){
   const ms=milestones.find(m=>m.id===id);
   const isNA=ms?.not_applicable||false;
@@ -11181,7 +11545,7 @@ async function saveEditMsOnly(id,oldLabel,oldDate){
           </div>
           <div class="modal-actions">
             <button class="btn" onclick="closeModal();loadAll()">Just this SO</button>
-            <button class="btn btn-primary" onclick="pushSODateToOthers('${proj.id}','${ms.so_tag}','${ms.key}','${newDate}','${escJsAttr(newLabel)}')">Push to all SOs →</button>
+            <button class="btn btn-primary" onclick="soPushOpenForMilestone('${ms.id}','${escJsAttr(oldLabel)}')">Review push to all SOs →</button>
           </div>
         </div>
       </div>`;
@@ -11216,97 +11580,22 @@ function saveEditMsPushToAllSOs(id,oldLabel,oldDate){
   const reason=document.getElementById('em-reason')?.value.trim()||'';
   const ms=milestones.find(m=>m.id===id);
   const proj=ms?projects.find(p=>p.id===ms.project_id):null;
-  if(!ms||!proj||!newDate)return;
-  const soList=getSOList(proj);
-  const fromSO=ms.so_tag||'';
-  const otherSOs=soList.filter(so=>so!==fromSO);
-  if(!otherSOs.length){
-    // Nothing to sync to — behaves like Save this SO.
-    saveEditMsOnly(id,oldLabel,oldDate);
-    return;
-  }
-  // Same matching chain as pushSODateToOthers (key+label, then label-only,
-  // then key-only) so the preview and the actual write can never disagree
-  // about which milestone on each SO is "the same one".
-  const targets=[];
-  otherSOs.forEach(so=>{
-    const tgt=milestones.find(m=>m.project_id===proj.id&&m.so_tag===so&&m.key===ms.key&&m.label===newLabel)
-            ||milestones.find(m=>m.project_id===proj.id&&m.so_tag===so&&m.label===newLabel)
-            ||milestones.find(m=>m.project_id===proj.id&&m.so_tag===so&&m.key===ms.key);
-    if(tgt)targets.push({id:tgt.id,so,label:tgt.label,oldDate:tgt.date});
-  });
+  if(!ms||!proj)return;
+  if(!newDate){alert(isNA?'A milestone marked N/A has no date to push. Untick N/A and set a date, or use "Save this SO".':'Set a date first — there is nothing to push yet.');return;}
+  const b=soPushBlocker(proj);
+  if(b){closeModal();soPushShowBlocker(proj,b);return;}
+  if(!ms.so_tag||!soPushCanonicalSO(proj,ms.so_tag)){closeModal();soPushShowBlocker(proj,{title:'This milestone isn\'t on a listed SO',body:'"'+esc(ms.label)+'" has '+(ms.so_tag?'SO tag "'+esc(ms.so_tag)+'", which is not on this project\'s SO list':'no SO tag')+', so the push can\'t tell which SO it belongs to.'});return;}
+  // The source isn't saved yet — the engine saves it first, on confirm.
+  // Targets are matched by the source's identity BEFORE this edit (old label),
+  // so renaming and pushing in one step still finds the other SOs' rows.
+  const virtual={...ms,label:newLabel,date:newDate};
+  const plan=soPushBuildPlan(proj,ms.so_tag,[{ms:virtual,identLabel:oldLabel,newDate}],{mode:'single',
+    sourceEdit:{id,oldLabel,newLabel,oldDate:oldDate||'',newDate,reason}});
   closeModal();
-  if(!targets.length){
-    saveEditMsOnly(id,oldLabel,oldDate);
-    return;
-  }
-  // Everything the confirm step needs — including the source's own
-  // not-yet-saved values — so applyPushToAllSOs() can save the source and
-  // push to the other SOs together, only once the user commits.
-  window._pushAllSOsData={
-    sourceId:id,sourceOldLabel:oldLabel,sourceOldDate:oldDate,sourceReason:reason,
-    sourceNewLabel:newLabel,sourceNewDate:newDate,sourceIsNA:isNA,sourceKey:ms.key,
-    sourceSO:fromSO,targets,projId:proj.id
-  };
-  const rows=targets.map(t=>`<tr><td style="padding:3px 8px 3px 0;color:var(--gray-700)">SO ${esc(t.so)}</td><td style="padding:3px 8px;color:var(--gray-400)">${t.oldDate?fmt(t.oldDate):'—'}</td><td style="padding:3px 0;color:var(--gray-700)">→ ${fmt(newDate)}</td></tr>`).join('');
-  document.getElementById('modal-root').innerHTML=`
-  <div class="modal-backdrop">
-    <div class="modal" style="width:460px" onclick="event.stopPropagation()">
-      <div class="modal-head"><span class="modal-title">📋 Push ${esc(newLabel)} to all SOs?</span><button class="modal-close" onclick="closeModal()">×</button></div>
-      <div style="padding:16px;font-size:13px;color:var(--gray-600)">
-        <div style="font-size:14px;font-weight:600;color:var(--black);margin-bottom:8px">Update <span style="color:var(--red)">${esc(newLabel)}</span> to ${fmt(newDate)} for all ${targets.length+1} SOs?</div>
-        SO ${esc(fromSO)}: <strong>${fmt(newDate)}</strong>
-        <div style="max-height:240px;overflow:auto;margin-top:10px;border:1px solid var(--gray-100);border-radius:var(--radius)">
-        <table style="font-size:12px;border-collapse:collapse;width:100%">${rows}</table></div>
-        <div style="margin-top:10px;font-size:11px;color:var(--gray-400)">Only ${esc(newLabel)} will be changed. All other milestone dates remain unchanged. Nothing is saved until you click "Push to all SOs".</div>
-      </div>
-      <div class="modal-actions">
-        <button class="btn" onclick="closeModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="applyPushToAllSOs()">Push to all SOs →</button>
-      </div>
-    </div>
-  </div>`;
+  soPushShowPreview(plan);
 }
-// Only this function writes anything for the Push to all SOs flow. Saves
-// the source SO's own edit first (fail-fast, same shape/error-handling as
-// applyDownstreamPush's source-save step), then hands off to the EXISTING
-// pushSODateToOthers — unmodified — to write every other SO's matching
-// milestone. No duplicate persistence logic: the actual cross-SO write,
-// matching, per-target syncMsDateToVinyl, and final loadAll() are all the
-// same code already used by the post-"Save this SO" prompt and by "Match
-// all" on the All SO Milestones screen.
-// NOTE on N/A / Complete targets: pushSODateToOthers (reused here
-// unchanged) does not currently skip a target milestone that's marked N/A
-// or already Complete — it overwrites the date unconditionally, same as it
-// already does for those two existing entry points. This function
-// preserves that exact pre-existing behavior rather than inventing new
-// skip semantics; see the completion report for this task.
-async function applyPushToAllSOs(){
-  const cd=window._pushAllSOsData;
-  if(!cd||!cd.targets?.length){closeModal();return;}
-  window._pushAllSOsData=null;
-  const ms=milestones.find(m=>m.id===cd.sourceId);
-  const proj=ms?projects.find(p=>p.id===ms.project_id):null;
-
-  const srcUpdate={label:cd.sourceNewLabel,date:cd.sourceNewDate||null,not_applicable:cd.sourceIsNA,changed_by:currentUserName,changed_at:new Date().toISOString()};
-  if(!ms?.original_date&&cd.sourceNewDate)srcUpdate.original_date=cd.sourceNewDate;
-  const{error:srcErr}=await sb.from('milestones').update(srcUpdate).eq('id',cd.sourceId);
-  if(srcErr){
-    closeModal();
-    alert('Push to all SOs failed while saving "'+cd.sourceNewLabel+'": '+srcErr.message+'\n\nNothing was changed — please try again.');
-    await loadAll();
-    return;
-  }
-  if(ms){ms.date=cd.sourceNewDate;ms.label=cd.sourceNewLabel;ms.not_applicable=cd.sourceIsNA;}
-  await sb.from('milestone_history').insert({milestone_id:cd.sourceId,project_id:proj?.id||null,old_date:cd.sourceOldDate,new_date:cd.sourceNewDate,changed_by:currentUserName,reason:cd.sourceReason||null});
-  await logActivity('updated date',cd.sourceNewLabel,cd.sourceNewLabel,proj?.id||null,cd.sourceOldDate,cd.sourceNewDate);
-  if(ms)await syncMsDateToVinyl(ms,cd.sourceNewDate);
-  closeModal();
-  // Reused as-is — same matching, same (lack of) N/A/Complete skip, same
-  // lack of per-target history/activity rows, same syncMsDateToVinyl per
-  // target, same closing loadAll(). See the note above this function.
-  await pushSODateToOthers(cd.projId,cd.sourceSO,cd.sourceKey,cd.sourceNewDate,cd.sourceNewLabel);
-}
+// Retained name for any caller of the old two-step flow.
+async function applyPushToAllSOs(){return soPushApply();}
 // PUSH DOWNSTREAM — READ-ONLY until the user confirms. Nothing is written
 // to Supabase here: the delta is computed from the still-PERSISTED source
 // date (oldDate, as passed in from openEditMs) against whatever's currently
@@ -11523,7 +11812,7 @@ async function saveEditMs(id,oldLabel,oldDate){
           </div>
           <div class="modal-actions">
             <button class="btn" onclick="closeModal();loadAll()">Just this SO</button>
-            <button class="btn btn-primary" onclick="pushSODateToOthers('${proj.id}','${ms.so_tag}','${ms.key}','${newDate}','${newLabel}')">Push to all SOs →</button>
+            <button class="btn btn-primary" onclick="soPushOpenForMilestone('${ms.id}','${escJsAttr(oldLabel)}')">Review push to all SOs →</button>
           </div>
         </div>
       </div>`;
@@ -11570,24 +11859,12 @@ async function applyCascadeShift(){
   });
   await loadAll();
 }
-async function pushSODateToOthers(projId,fromSO,msKey,newDate,msLabel){
-  const proj=projects.find(p=>p.id===projId);
-  if(!proj)return;
-  const soList=getSOList(proj);
-  const otherSOs=soList.filter(s=>s!==fromSO);
-  let updated=0;
-  for(const so of otherSOs){
-    // Match by key AND label to handle duplicate keys
-    const tgt=milestones.find(m=>m.project_id===projId&&m.so_tag===so&&m.key===msKey&&m.label===msLabel)
-             ||milestones.find(m=>m.project_id===projId&&m.so_tag===so&&m.label===msLabel)
-             ||milestones.find(m=>m.project_id===projId&&m.so_tag===so&&m.key===msKey);
-    if(tgt){
-      await sb.from('milestones').update({date:newDate,changed_by:currentUserName,changed_at:new Date().toISOString()}).eq('id',tgt.id);
-      tgt.date=newDate;updated++;
-      await syncMsDateToVinyl(tgt,newDate);
-    }
-  }
-  closeModal();showToast('Pushed to '+updated+' other SOs ✓');await loadAll();
+// Kept for any older caller: finds the source row explicitly (SO + key +
+// label) and opens the engine's preview. Never writes on its own.
+function pushSODateToOthers(projId,fromSO,msKey,newDate,msLabel){
+  const rows=soPushRowsFor(projId,fromSO).filter(m=>soPushIdent(m.key,m.label)===soPushIdent(msKey,msLabel));
+  if(rows.length===1){soPushOpenForMilestone(rows[0].id,null);return;}
+  soPushOpenMatchRow(projId,fromSO,msKey,msLabel);
 }
 function markMsForDelete(id){
   pendingMsDeletes.add(id);
@@ -12352,33 +12629,42 @@ function toggleAllSOView(){
   if(isSoSplit){
     // CRITICAL: derive SO list from BOTH the so_number field AND actual so_tag values present
     // This catches drift (e.g. so_number says S17843 but milestones tagged S17842)
-    const tagsPresent=[...new Set(pMs.map(m=>m.so_tag))];
-    const merged=[...new Set([...soListFromField,...tagsPresent])];
-    soHeaders=merged;
+    // Tags compare normalised (stray spaces / case on older rows), and each
+    // row is keyed by key + label — never key alone, which collapsed the
+    // several 'arrival' / 'other' milestones into one row.
+    const listedN=new Set(soListFromField.map(soTagNorm));
+    const extraTags=[...new Set(pMs.map(m=>m.so_tag).filter(t=>!listedN.has(soTagNorm(t))))];
+    soHeaders=[...soListFromField,...extraTags];
     const msMap={};
-    pMs.forEach(m=>{if(!msMap[m.key])msMap[m.key]={};msMap[m.key][m.so_tag]=m;});
-    getMsForSO=(key)=>msMap[key]||{};
+    pMs.forEach(m=>{
+      const id=soPushIdent(m.key,m.label);
+      const col=soHeaders.find(h=>soTagNorm(h)===soTagNorm(m.so_tag))||m.so_tag;
+      (msMap[id]=msMap[id]||{});
+      if(!msMap[id][col])msMap[id][col]=m;
+    });
+    getMsForSO=(key,label)=>msMap[soPushIdent(key,label)]||{};
   } else {
     soHeaders=children.map(c=>c.so_number||c.name);
     const msMap={};
     children.forEach(c=>{
       const so=c.so_number||c.name;
       milestones.filter(m=>m.project_id===c.id).forEach(m=>{
-        if(!msMap[m.key])msMap[m.key]={};
-        msMap[m.key][so]={...m,_childId:c.id};
+        const id=soPushIdent(m.key,m.label);
+        if(!msMap[id])msMap[id]={};
+        if(!msMap[id][so])msMap[id][so]={...m,_childId:c.id};
       });
     });
-    getMsForSO=(key)=>msMap[key]||{};
+    getMsForSO=(key,label)=>msMap[soPushIdent(key,label)]||{};
   }
 
   // Collect all unique milestone keys+labels in order (use key+label combo to avoid dupes mismatching)
   const allMs=isSoSplit?pMs:milestones.filter(m=>children.some(c=>c.id===m.project_id));
   const seen=new Set();
   const rowDefs=[];
-  allMs.forEach(m=>{const k=m.key+'|'+m.label;if(!seen.has(k)){seen.add(k);rowDefs.push({key:m.key,label:m.label});}});
+  allMs.forEach(m=>{const k=soPushIdent(m.key,m.label);if(!seen.has(k)){seen.add(k);rowDefs.push({key:m.key,label:m.label});}});
 
   // Detect SOs missing entirely from milestones (so_number has them but no milestones exist)
-  const missingSOs=isSoSplit?soListFromField.filter(so=>!pMs.some(m=>m.so_tag===so)):[];
+  const missingSOs=isSoSplit?soListFromField.filter(so=>!pMs.some(m=>soTagNorm(m.so_tag)===soTagNorm(so))):[];
   const mismatchBanner=missingSOs.length?'<div style="font-size:11px;color:#92400e;background:#fffbeb;border-bottom:1px solid #d97706;padding:8px 16px">⚠️ '+missingSOs.length+' SO'+(missingSOs.length>1?'s':'')+' ('+missingSOs.join(', ')+') '+(missingSOs.length>1?'have':'has')+' no milestones yet. <button onclick="addMissingSOMilestones(\''+ppProjId+'\',\''+missingSOs.join(',')+'\')" style="font-size:11px;padding:2px 8px;border-radius:4px;border:1px solid #d97706;background:white;color:#92400e;cursor:pointer;font-family:var(--font);margin-left:6px;font-weight:600">+ Add milestones for these SOs</button></div>':'';
 
   const thead='<tr>'
@@ -12388,8 +12674,9 @@ function toggleAllSOView(){
     +'</tr>';
 
   // Source SO defaults to whichever has data, but the person can override via dropdown below
-  const defaultSourceSO=soHeaders.find(so=>pMs.some(m=>m.so_tag===so))||soHeaders[0];
-  const activeSourceSO=window._allSOSourceOverride||defaultSourceSO;
+  const defaultSourceSO=soHeaders.find(so=>pMs.some(m=>soTagNorm(m.so_tag)===soTagNorm(so)))||soHeaders[0];
+  const activeSourceSO=(window._allSOSourceOverride&&soHeaders.includes(window._allSOSourceOverride))?window._allSOSourceOverride:defaultSourceSO;
+  window._allSOActiveSource=activeSourceSO;
 
   const sourceSelector='<div style="padding:8px 16px;background:#fff7ed;border-bottom:1px solid #fed7aa;display:flex;align-items:center;gap:8px">'
     +'<span style="font-size:11px;color:#92400e;font-weight:600">📌 Source SO (used by Match all buttons):</span>'
@@ -12399,9 +12686,9 @@ function toggleAllSOView(){
     +'</div>';
 
   const tbody=rowDefs.map(({key,label})=>{
-    const row=getMsForSO(key);
+    const row=getMsForSO(key,label);
     // Source date comes from the selected source SO (same SO for every row, person-controlled)
-    const sourceM=Object.values(row).find(m=>m.key===key&&m.label===label&&m.so_tag===activeSourceSO)||row[activeSourceSO];
+    const sourceM=row[activeSourceSO];
     const firstDate=sourceM?.date||'';
     return'<tr style="border-bottom:1px solid var(--gray-100)">'
       +'<td style="padding:6px 10px;font-size:12px;font-weight:500;white-space:nowrap">'+label+'</td>'
@@ -12426,59 +12713,28 @@ function toggleAllSOView(){
     +'</div></div>';
 }
 
+// All SO Milestones "Match all" (one row). SO-split projects go through the
+// push engine with the source SO chosen in the modal. Campaign projects
+// (separate child projects, not SO tags) keep their own path, now with every
+// write checked and the result reported per child.
 async function pushMsKeyToAllSOs(key,date,projId,label){
   const proj=projects.find(p=>p.id===projId);
   if(!proj)return;
-  const soListFromField=getSOList(proj);
-  const tagsPresent=[...new Set(milestones.filter(m=>m.project_id===projId&&m.so_tag).map(m=>m.so_tag))];
-  const soList=[...new Set([...soListFromField,...tagsPresent])];
-  const children=getChildren(projId);
-  let updated=0;
-  if(milestones.some(m=>m.project_id===projId&&m.so_tag)){
-    // SO split — update all so_tag variants, match by key AND label
-    for(const so of soList){
-      const m=milestones.find(x=>x.project_id===projId&&x.key===key&&x.so_tag===so&&(!label||x.label===label));
-      if(m){
-        const{error}=await sb.from('milestones').update({date,changed_by:currentUserName,changed_at:new Date().toISOString()}).eq('id',m.id);
-        if(!error){m.date=date;updated++;await syncMsDateToVinyl(m,date);}
-      }
-    }
-  } else {
-    // Campaign children
-    for(const c of children){
-      const m=milestones.find(x=>x.project_id===c.id&&x.key===key&&(!label||x.label===label));
-      if(m){
-        const{error}=await sb.from('milestones').update({date,changed_by:currentUserName,changed_at:new Date().toISOString()}).eq('id',m.id);
-        if(!error){m.date=date;updated++;await syncMsDateToVinyl(m,date);}
-      }
-    }
+  if(milestones.some(m=>m.project_id===projId&&m.so_tag&&String(m.so_tag).trim())){
+    soPushOpenMatchRow(projId,window._allSOActiveSource||getSOList(proj)[0],key,label);return;
   }
-  if(updated===0){showToast('No milestones updated — check SO tags');return;}
-  showToast('Pushed to '+updated+' SOs ✓');
-  await loadAll();
-  toggleAllSOView();
+  // Campaign master: child projects, previewed before anything is written.
+  if(!getChildren(projId).length){const b=soPushBlocker(proj);if(b)soPushShowBlocker(proj,b);return;}
+  campaignPushOpen(projId,window._allSOActiveSource,key,label);
 }
 
-async function pushAllMilestoneKeysToAllSOs(projId,explicitSourceSO){
+// All SO Milestones "Match all milestones" — identical to the SO header push.
+function pushAllMilestoneKeysToAllSOs(projId,explicitSourceSO){
   const proj=projects.find(p=>p.id===projId);
-  const soListFromField=getSOList(proj);
-  const tagsPresent=[...new Set(milestones.filter(m=>m.project_id===projId&&m.so_tag).map(m=>m.so_tag))];
-  const soList=[...new Set([...soListFromField,...tagsPresent])];
-  const firstSO=explicitSourceSO||soList.find(so=>milestones.some(m=>m.project_id===projId&&m.so_tag===so))||soList[0];
-  if(!confirm('Match ALL milestones across all SOs to '+firstSO+'\'s dates?\n\nThis overwrites dates on all other SOs.'))return;
-  const sourceMilestones=milestones.filter(m=>m.project_id===projId&&m.so_tag===firstSO);
-  let updated=0;
-  for(const src of sourceMilestones){
-    if(!src.date)continue;
-    for(const so of soList.filter(s=>s!==firstSO)){
-      const tgt=milestones.find(m=>m.project_id===projId&&m.so_tag===so&&m.key===src.key&&m.label===src.label)
-               ||milestones.find(m=>m.project_id===projId&&m.so_tag===so&&m.label===src.label);
-      if(tgt){await sb.from('milestones').update({date:src.date,changed_by:currentUserName,changed_at:new Date().toISOString()}).eq('id',tgt.id);tgt.date=src.date;updated++;await syncMsDateToVinyl(tgt,src.date);}
-    }
+  if(proj&&!milestones.some(m=>m.project_id===projId&&m.so_tag&&String(m.so_tag).trim())&&getChildren(projId).length){
+    campaignPushOpen(projId,explicitSourceSO,null,null);return;
   }
-  showToast('Matched '+updated+' milestones from '+firstSO+' to other SOs ✓');
-  closeModal();
-  await loadAll();
+  soPushOpenWholeSO(projId,explicitSourceSO||getSOList(proj)[0]);
 }
 
 async function addMissingSOMilestones(projId,missingSOsStr){
@@ -12840,7 +13096,7 @@ function renderProjPageBody(){
   document.getElementById('pp-body').innerHTML=`
     <!-- HEADER -->
     <div class="pp-header">
-      <div style="flex:1;min-width:0">
+      <div class="pp-hdr-main" style="flex:1;min-width:0">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
           <div class="pp-title" style="margin:0">${proj.name}</div>
           ${isMaster(proj)?`<div style="display:flex;gap:4px;flex-wrap:wrap">
@@ -12908,8 +13164,8 @@ function renderProjPageBody(){
           // asked for, and only ever built for multi-SO projects.
           if(getSOList(proj).length<=1)return'';
           const total=getSOList(proj).length;
-          return`<div id="pp-so-panel" style="display:none;margin-top:8px;background:var(--white);border:1px solid var(--gray-300);border-radius:var(--radius);padding:9px 11px;max-width:620px">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px">
+          return`<div id="pp-so-panel" class="pp-so-panel" style="display:none;margin-top:8px;background:var(--white);border:1px solid var(--gray-300);border-radius:var(--radius);padding:9px 11px;max-width:620px">
+            <div class="pp-so-panel-head" style="display:flex;align-items:center;gap:8px;margin-bottom:7px">
               <strong style="font-size:11px;color:var(--black);text-transform:uppercase;letter-spacing:.04em">SO Numbers</strong>
               <span id="pp-so-shown" style="font-size:11px;color:var(--gray-500)">${total} SO${total===1?'':'s'}</span>
               <input id="pp-so-q" placeholder="Search SO…" oninput="ppSOSearch(this.value)"
@@ -12941,8 +13197,8 @@ function renderProjPageBody(){
         </div>
 
       </div>
-      <div style="display:flex;flex-direction:column;gap:7px;align-items:flex-end;flex-shrink:0" class="no-print">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+      <div style="display:flex;flex-direction:column;gap:7px;align-items:flex-end;flex-shrink:0" class="no-print pp-hdr-actions">
+        <div class="pp-hdr-btns" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
           <button onclick="openEditProj('${proj.id}')" style="font-size:11px;padding:6px 12px;border-radius:var(--radius);border:1px solid var(--gray-300);background:var(--white);color:var(--gray-700);cursor:pointer;font-family:var(--font);font-weight:600;white-space:nowrap">✎ Edit Project</button>
           <button onclick="openProjectConfiguration()" style="font-size:11px;padding:6px 12px;border-radius:var(--radius);border:none;background:var(--black);color:white;cursor:pointer;font-family:var(--font);font-weight:600;white-space:nowrap">⚙ Hardware &amp; Solution Configuration</button>
           <button onclick="ppGoToKickoffDeck()" style="font-size:11px;padding:6px 12px;border-radius:var(--radius);border:1px solid var(--gray-300);background:var(--white);color:var(--gray-700);cursor:pointer;font-family:var(--font);font-weight:600;white-space:nowrap">🎬 Generate Kick-Off Deck</button>
@@ -13023,7 +13279,7 @@ function renderProjPageBody(){
     </div>
 
     <!-- ROW 2: PM Tasks + Milestone Tracker side by side -->
-    <div style="display:grid;grid-template-columns:320px 1fr;gap:12px;margin-bottom:12px">
+    <div class="pp-grid-tasks" style="display:grid;grid-template-columns:320px 1fr;gap:12px;margin-bottom:12px">
       <div class="pp-card" id="pp-section-tasks">
         <div class="pp-card-head">
           <span class="pp-card-title">PM Tasks</span>
