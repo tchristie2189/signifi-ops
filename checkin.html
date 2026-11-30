@@ -75,6 +75,39 @@ body.production-mode .page{width:100%;max-width:none;margin:0;padding:24px 28px 
 body.production-mode .header-inner{width:100%;max-width:none;padding-left:28px;padding-right:28px;}
 body.production-mode #main-wrap{width:100%;}
 body.production-mode #ci-content{width:100%;max-width:none;}
+/* SHIPPING BOARD — Shipping department only. The page widens while the board
+   is showing; the board itself scrolls sideways inside its own container. */
+body.ship-board-mode .page{width:100%;max-width:none;padding:1.5rem 24px 4rem;}
+body.ship-board-mode .header-inner{width:100%;max-width:none;padding-left:24px;padding-right:24px;}
+.sv-toggle{display:inline-flex;border:1px solid var(--gray-300);border-radius:20px;overflow:hidden;background:var(--white);margin-bottom:1rem;}
+.sv-toggle button{font-family:var(--font);font-size:12px;font-weight:500;padding:6px 16px;border:none;background:transparent;color:var(--gray-700);cursor:pointer;}
+.sv-toggle button.active{background:var(--black);color:white;}
+.sv-toggle button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px;}
+.shb-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;padding-bottom:12px;scroll-snap-type:x proximity;}
+.shb-board{display:flex;gap:12px;align-items:flex-start;width:max-content;}
+.shb-col{flex:0 0 272px;width:272px;background:#f1f1f2;border:1px solid #e5e5e5;border-radius:var(--radius-lg);display:flex;flex-direction:column;max-height:calc(100vh - 280px);min-height:160px;scroll-snap-align:start;transition:background .12s,border-color .12s;}
+.shb-col.drop-over{background:#ecfdf5;border-color:#059669;}
+.shb-col-head{display:flex;align-items:center;gap:7px;padding:10px 12px;border-bottom:1px solid #e5e5e5;font-size:12px;font-weight:700;color:var(--black);}
+.shb-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;}
+.shb-cnt{margin-left:auto;font-size:11px;font-weight:600;padding:1px 8px;border-radius:12px;background:var(--white);color:var(--gray-500);}
+.shb-col-body{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px;}
+.shb-empty{font-size:11px;color:var(--gray-500);text-align:center;padding:18px 8px;border:1px dashed var(--gray-300);border-radius:8px;}
+.shb-card{background:var(--white);border:1px solid #e2e8f0;border-left:4px solid #e2e8f0;border-radius:10px;padding:10px 11px;cursor:grab;}
+.shb-card:active{cursor:grabbing;}
+.shb-card.dragging{opacity:.45;}
+.shb-card.saving{opacity:.6;pointer-events:none;}
+.shb-name{font-size:13px;font-weight:600;color:var(--black);line-height:1.3;overflow-wrap:anywhere;}
+.shb-meta{font-size:11px;color:var(--gray-500);margin-top:3px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;}
+.shb-dates{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;}
+.shb-date{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:10px;white-space:nowrap;}
+.shb-foot{display:flex;align-items:center;gap:8px;margin-top:8px;}
+.shb-sel{flex:1;min-width:0;font-size:11px;padding:4px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151;}
+.shb-note{font-size:11px;color:var(--gray-500);margin:-4px 0 10px;}
+@media(max-width:760px){
+  body.ship-board-mode .page{padding:16px 12px 40px;}
+  .shb-col{flex-basis:248px;width:248px;max-height:none;}
+  .shb-sel{font-size:16px;padding:6px 10px;}
+}
 /* Horizontal Kanban: fixed-width columns, sideways scroll is intentional */
 .pb-scroll{width:100%;overflow-x:auto;overflow-y:hidden;padding-bottom:14px;}
 .pb-cols{display:flex;align-items:flex-start;gap:16px;width:max-content;min-width:100%;}
@@ -1829,7 +1862,7 @@ function doCheckinLogin(){
   document.getElementById('login-wrap').style.display='none';
   document.getElementById('main-wrap').style.display='block';
   // Show dept badge in header
-  document.getElementById('dept-badge').innerHTML=`<span class="dept-pill" style="background:\${dept.color}20;color:\${dept.color};border:1px solid \${dept.color}40">\${dept.name}</span><button onclick="signOut()" style="font-size:11px;padding:4px 12px;border-radius:20px;border:1px solid #333;background:transparent;color:#888;cursor:pointer;font-family:var(--font)">Sign out</button>`;
+  document.getElementById('dept-badge').innerHTML=`<span class="dept-pill" style="background:${dept.color}20;color:${dept.color};border:1px solid ${dept.color}40">${dept.name}</span><button onclick="signOut()" style="font-size:11px;padding:4px 12px;border-radius:20px;border:1px solid #333;background:transparent;color:#888;cursor:pointer;font-family:var(--font)">Sign out</button>`;
   // Header greeting
   document.getElementById('ci-header').innerHTML=`
     <div style="font-size:18px;font-weight:600;margin-bottom:2px">Good ${getGreeting()}, ${name} 👋</div>
@@ -1913,6 +1946,9 @@ function getBucket(m){
 
 function render(){
   if(!currentDept)return;
+  // A re-render mid-drag (60s auto-refresh) would rebuild the board under the
+  // pointer and cancel the drag. Defer it until the drag ends.
+  if(ciShipDragGid){ciShipRenderPending=true;return;}
   const{start,end}=getWeekRange();
   const dept=currentDept;
 
@@ -2021,7 +2057,12 @@ function render(){
 
   const ciContent=document.getElementById('ci-content');
   const weekLabel={'this':'this week','next':'next week','2':'week 3','3':'week 4'}[currentWeek]||'this week';
-  if(!allItems.length){ciContent.innerHTML=`<div class="empty"><div class="empty-icon">🎉</div>No ${dept.name} items for ${weekLabel}${shippingDept?', and nothing overdue':''}.<br>Try another week.</div>`;return;}
+  // Shipping only: Board / List toggle. Every other department renders exactly as before.
+  const shipBoardOn=shippingDept&&ciShipView==='board';
+  document.body.classList.toggle('ship-board-mode',shipBoardOn);
+  const viewToggle=shippingDept?ciShipViewToggle():'';
+  if(!allItems.length){ciContent.innerHTML=viewToggle+`<div class="empty"><div class="empty-icon">🎉</div>No ${dept.name} items for ${weekLabel}${shippingDept?', and nothing overdue':''}.<br>Try another week.</div>`;return;}
+  if(shipBoardOn){ciContent.innerHTML=viewToggle+renderShipBoard(allItems,overdueIds);return;}
 
   // Bucket all items by type. Overdue carry-forward items are pulled into their
   // own section at the top so they read as "needs attention now" rather than
@@ -2084,7 +2125,7 @@ function render(){
   // say so, rather than showing a bare collapsed strip with no context.
   const noWeekWork=!sectionsHtml&&overdueItems.length
     ?`<div class="empty" style="padding:1.5rem 0"><div class="empty-icon">🎉</div>Nothing scheduled for ${weekLabel}.</div>`:'';
-  ciContent.innerHTML=noWeekWork+sectionsHtml+overdueHtml;
+  ciContent.innerHTML=viewToggle+noWeekWork+sectionsHtml+overdueHtml;
 }
 
 // Expanded/collapsed state for the "Older items still open" section. Held
@@ -2143,7 +2184,7 @@ function ciRow(id,m,dept,bucket){
   }
 
   // Shipping status dropdown
-  const shipStatusSel=isShipping?`<select onchange="const itm=window._ciItemMap['${id}'];if(itm)saveCheckinShipStatus(itm,this.value)" style="font-size:11px;padding:2px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151">${SHIP_STATUS_OPTS.map(o=>`<option value="${o}"${o===getCheckinShippingStatus(m)?' selected':''}>${o}</option>`).join('')}</select>`:'';
+  const shipStatusSel=isShipping?`<select onchange="const itm=window._ciItemMap['${id}'];if(itm)saveCheckinShipStatus(itm,this.value).then(ok=>{if(!ok)render();})" style="font-size:11px;padding:2px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151">${SHIP_STATUS_OPTS.map(o=>`<option value="${o}"${o===shipBoardStatus(getCheckinShippingStatus(m))?' selected':''}>${o}</option>`).join('')}</select>`:'';
 
   // COI controls — Shipping owns obtaining/maintaining the COI; the PM only
   // flags whether one is required, per SO, via Ops Hub's per-SO Config
@@ -2366,7 +2407,30 @@ async function submitExtensionRequest(){
 }
 
 // ── SHIPPING STATUS (CHECKIN) ──────────────────────────────
-const SHIP_STATUS_OPTS=['Pending','Scheduled','Picked up','Shipped','Delivered'];
+// Board columns, in order. These are also the values written to
+// so_details.shipping_status / projects.shipping_status / adhoc_schedule.status.
+const SHIP_BOARD_COLS=[
+  {status:'Schedule',color:'#6b6b6b'},
+  {status:'Ready for pickup',color:'#d97706'},
+  {status:'Picked up',color:'#7c3aed'},
+  {status:'In transit',color:'#2563eb'},
+  {status:'In customs',color:'#db2777'},
+  {status:'Cleared customs',color:'#0891b2'},
+  {status:'Scheduled for delivery',color:'#059669'},
+];
+// 'Delivered' is kept as the completed state — it is never a board column, and
+// delivered shipments stay off the active board and list exactly as before.
+const SHIP_STATUS_OPTS=[...SHIP_BOARD_COLS.map(c=>c.status),'Delivered'];
+// Older records are mapped for DISPLAY only. Nothing is rewritten until someone
+// actually moves the shipment.
+const SHIP_LEGACY_MAP={'pending':'Schedule','scheduled':'Schedule','shipped':'In transit'};
+function shipBoardStatus(raw){
+  const s=String(raw||'').trim().toLowerCase();
+  if(s==='delivered')return'Delivered';
+  const col=SHIP_BOARD_COLS.find(c=>c.status.toLowerCase()===s);
+  if(col)return col.status;
+  return SHIP_LEGACY_MAP[s]||'Schedule';
+}
 const COI_STATUS_OPTS=['Not Started','Requested','In Progress','Submitted','Approved'];
 function shipStatusChipCls(s){return s==='Delivered'?'chip-done':s==='Shipped'?'chip-atrisk':s==='Scheduled'?'chip-active':'chip-future';}
 async function saveCheckinCOIStatus(projId,soTag,status){
@@ -2460,16 +2524,20 @@ function getCheckinShippingStatus(m){
   return'Pending';
 }
 async function saveCheckinShipStatus(m,status){
+  // Same per-SO routing as before. It now checks each write and returns
+  // true/false so the board can put a card back if the save didn't land.
+  const fail=e=>{showToast('⚠ Status not saved: '+(e?.message||'unknown error'));return false;};
   if(m._adhoc){
     const ahId=m._id.replace('adhoc-ship-','');
-    await sb.from('adhoc_schedule').update({status}).eq('id',ahId);
+    const{error}=await sb.from('adhoc_schedule').update({status}).eq('id',ahId);
+    if(error)return fail(error);
     const r=(window._adHocShipping||[]).find(x=>x.id==ahId);if(r)r.status=status;
   } else {
     const soTag=m.so_tag||null;
     if(soTag){
       const existing=(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===soTag);
-      if(existing){await sb.from('so_details').update({shipping_status:status,updated_at:new Date().toISOString()}).eq('id',existing.id);existing.shipping_status=status;}
-      else{const{data}=await sb.from('so_details').insert({project_id:m.project_id,so_tag:soTag,shipping_status:status}).select().single();if(data)(window._soDetails||[]).push(data);}
+      if(existing){const{error}=await sb.from('so_details').update({shipping_status:status,updated_at:new Date().toISOString()}).eq('id',existing.id);if(error)return fail(error);existing.shipping_status=status;}
+      else{const{data,error}=await sb.from('so_details').insert({project_id:m.project_id,so_tag:soTag,shipping_status:status}).select().single();if(error)return fail(error);if(data)(window._soDetails||[]).push(data);}
     } else {
       // No so_tag on this row. Writing projects.shipping_status is only safe
       // when the project has a single SO — on a multi-SO project it would set
@@ -2478,21 +2546,174 @@ async function saveCheckinShipStatus(m,status){
       if(ciIsMultiSO(proj)){
         const only=ciSOList(proj);
         showToast('⚠ This row has no SO — set status per SO ('+only.join(', ')+') in Ops Hub');
-        return;
+        return false;
       }
       // Single-SO project: write the SO row so the value is SO-scoped going
       // forward, and keep the legacy project column in step for older readers.
       const soTagSingle=ciSOList(proj)[0]||null;
       if(soTagSingle){
         const existing=(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===soTagSingle);
-        if(existing){await sb.from('so_details').update({shipping_status:status,updated_at:new Date().toISOString()}).eq('id',existing.id);existing.shipping_status=status;}
-        else{const{data}=await sb.from('so_details').insert({project_id:m.project_id,so_tag:soTagSingle,shipping_status:status}).select().single();if(data)(window._soDetails||[]).push(data);}
+        if(existing){const{error}=await sb.from('so_details').update({shipping_status:status,updated_at:new Date().toISOString()}).eq('id',existing.id);if(error)return fail(error);existing.shipping_status=status;}
+        else{const{data,error}=await sb.from('so_details').insert({project_id:m.project_id,so_tag:soTagSingle,shipping_status:status}).select().single();if(error)return fail(error);if(data)(window._soDetails||[]).push(data);}
       }
-      await sb.from('projects').update({shipping_status:status}).eq('id',m.project_id);
+      const{error}=await sb.from('projects').update({shipping_status:status}).eq('id',m.project_id);
+      if(error)return fail(error);
       if(proj)proj.shipping_status=status;
     }
   }
   render();
+  return true;
+}
+
+// ── SHIPPING KANBAN BOARD ──────────────────────────────────
+// Board is the default Shipping view; the existing list stays one click away.
+let ciShipView='board';
+let ciShipDragGid=null;        // card being dragged (also defers re-renders)
+let ciShipRenderPending=false; // a render was skipped mid-drag
+window._shipBoardGroups={};
+
+function ciShipViewToggle(){
+  const b=v=>`<button type="button" class="${ciShipView===v?'active':''}" aria-pressed="${ciShipView===v}" onclick="setShipView('${v}')">${v==='board'?'Board':'List'}</button>`;
+  return`<div class="sv-toggle" role="group" aria-label="Shipping view">${b('board')}${b('list')}</div>`;
+}
+function setShipView(v){ciShipView=v==='list'?'list':'board';render();}
+
+// One card per shipment. A project/SO's pick-up and delivery milestones share
+// one per-SO status, so they become one card with both dates rather than two
+// cards that would always move together. Ad hoc items are their own card.
+// Untagged rows on a multi-SO project stay separate (their status can't be set
+// here — the save path explains why).
+function shipBoardGroupKey(m){
+  if(m._adhoc)return m._id;
+  if(m.so_tag)return m.project_id+'|SO:'+m.so_tag;
+  const proj=projects.find(p=>p.id===m.project_id);
+  if(ciIsMultiSO(proj))return'ms:'+m.id;
+  return m.project_id+'|~proj';
+}
+function shipTicketUrl(m){
+  if(m._adhoc)return m._ticketUrl||'';
+  const det=m.so_tag?(window._soDetails||[]).find(x=>x.project_id===m.project_id&&x.so_tag===m.so_tag):null;
+  return det?.install_ticket_url||projects.find(p=>p.id===m.project_id)?.install_ticket_url||'';
+}
+function renderShipBoard(items,overdueIds){
+  const groups=[],byKey={};
+  items.forEach(m=>{
+    const k=shipBoardGroupKey(m);
+    if(!byKey[k]){byKey[k]={items:[]};groups.push(byKey[k]);}
+    byKey[k].items.push(m);
+  });
+  window._shipBoardGroups={};
+  const cols={};SHIP_BOARD_COLS.forEach(c=>{cols[c.status]=[];});
+  let overdueCount=0;
+  groups.forEach((g,i)=>{
+    g.gid='g'+i;
+    window._shipBoardGroups[g.gid]=g;
+    g.items.sort((a,z)=>(a.date||'').localeCompare(z.date||''));
+    g.raw=getCheckinShippingStatus(g.items[0]);
+    g.status=shipBoardStatus(g.raw);
+    g.overdue=g.items.some(m=>overdueIds.has(m._id||m.id));
+    if(g.overdue)overdueCount++;
+    (cols[g.status]||cols.Schedule).push(g);
+  });
+  const byUrgency=(a,z)=>(z.overdue-a.overdue)||(a.items[0].date||'').localeCompare(z.items[0].date||'');
+  const colsHtml=SHIP_BOARD_COLS.map((c,idx)=>{
+    const list=cols[c.status].sort(byUrgency);
+    return`<div class="shb-col" data-col="${idx}" ondragover="shipDragOver(event,this)" ondragleave="shipDragLeave(event,this)" ondrop="shipDrop(event,${idx},this)">
+      <div class="shb-col-head"><span class="shb-dot" style="background:${c.color}"></span>${c.status}<span class="shb-cnt">${list.length}</span></div>
+      <div class="shb-col-body" id="shb-body-${idx}">${list.length?list.map(shipBoardCard).join(''):'<div class="shb-empty">Drag a shipment here</div>'}</div>
+    </div>`;
+  }).join('');
+  const note=overdueCount?`<div class="shb-note">Includes ${overdueCount} older shipment${overdueCount===1?'':'s'} still open, marked overdue.</div>`:'';
+  return note+`<div class="shb-scroll"><div class="shb-board">${colsHtml}</div></div>`;
+}
+function shipBoardCard(g){
+  const m0=g.items[0];
+  const proj=m0._adhoc?null:projects.find(p=>p.id===m0.project_id);
+  const name=proj?proj.name:(m0._adhoc?m0.label:'—');
+  const so=m0._adhoc?(m0.so||''):(m0.so_tag||proj?.so_number||'');
+  const client=proj?.client||m0.client||'';
+  const pm=proj?.pm||'';
+  const ticket=g.items.map(shipTicketUrl).find(Boolean)||'';
+  // Worst stoplight across the shipment's rows, same colours as the list.
+  const lights=g.items.map(m=>checkins[m._id||m.id]?.stoplight);
+  const lc=lights.includes('red')?'#ef4444':lights.includes('yellow')?'#eab308':lights.includes('green')?'#22c55e':'#e2e8f0';
+  const seen=new Set();
+  const dates=g.items.map(m=>{
+    const lbl=m.key==='delivery'?'Delivery':'Pick up';
+    const k=lbl+m.date;if(seen.has(k))return'';seen.add(k);
+    const d=daysDiff(m.date);
+    const bg=d<0?'#fee2e2':d===0?'#dcfce7':d<=2?'#eff6ff':'#f1f5f9';
+    const fg=d<0?'#991b1b':d===0?'#166534':d<=2?'#1d4ed8':'#475569';
+    const rel=d<0?` · ${Math.abs(d)}d overdue`:d===0?' · Today':d===1?' · Tomorrow':'';
+    return`<span class="shb-date" style="background:${bg};color:${fg}">${lbl} ${fmt(m.date)}${rel}</span>`;
+  }).join('');
+  // Only flag a stored value we don't recognise; known legacy values map quietly.
+  const rawL=String(g.raw||'').trim().toLowerCase();
+  const odd=rawL&&rawL!=='delivered'&&!SHIP_LEGACY_MAP[rawL]&&!SHIP_BOARD_COLS.some(c=>c.status.toLowerCase()===rawL);
+  const opts=SHIP_STATUS_OPTS.map(o=>`<option value="${o}"${o===g.status?' selected':''}>${o==='Delivered'?'Delivered (done)':o}</option>`).join('');
+  return`<div class="shb-card" draggable="true" data-gid="${g.gid}" style="border-left-color:${lc}"
+      onpointerdown="shipCardPointerDown(event,this)" ondragstart="shipDragStart(event,'${g.gid}')" ondragend="shipDragEnd(event)">
+    <div class="shb-name">${procEsc(name)}${m0._adhoc?` <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:6px;font-weight:600">Ad hoc</span>`:''}</div>
+    <div class="shb-meta">
+      ${so?`<span style="font-family:var(--mono);font-size:10px;color:var(--red);font-weight:600">${procEsc(so)}</span>`:''}
+      ${client?`<span>${procEsc(client)}</span>`:''}
+      ${pm?`<span style="font-weight:600">PM: ${procEsc(pm)}</span>`:''}
+    </div>
+    <div class="shb-dates">${dates}</div>
+    ${odd?`<div style="font-size:10px;color:#a16207;font-weight:600;margin-top:5px">Saved status “${procEsc(g.raw)}” isn’t a board column — shown under Schedule</div>`:''}
+    <div class="shb-foot">
+      <select class="shb-sel" aria-label="Shipping status for ${procEsc(name)}${so?' '+procEsc(so):''}" onchange="shipSetStatus('${g.gid}',this.value)">${opts}</select>
+      ${ticket?`<a href="${procEsc(ticket)}" target="_blank" rel="noopener" style="font-size:11px;color:var(--blue);font-weight:500;text-decoration:none;white-space:nowrap">🎫 Ticket ↗</a>`:''}
+    </div>
+  </div>`;
+}
+// Don't start a drag from the status menu or the ticket link — some browsers
+// won't open a <select> inside a draggable element otherwise.
+function shipCardPointerDown(e,card){card.draggable=!e.target.closest('select,a,button');}
+function shipDragStart(e,gid){
+  ciShipDragGid=gid;
+  e.dataTransfer.effectAllowed='move';
+  try{e.dataTransfer.setData('text/plain',gid);}catch(_){}
+  e.currentTarget.classList.add('dragging');
+}
+function shipDragEnd(e){
+  e.currentTarget?.classList?.remove('dragging');
+  if(e.currentTarget)e.currentTarget.draggable=true;
+  document.querySelectorAll('.shb-col.drop-over').forEach(c=>c.classList.remove('drop-over'));
+  ciShipDragGid=null;
+  if(ciShipRenderPending){ciShipRenderPending=false;render();}
+}
+function shipDragOver(e,col){
+  if(!ciShipDragGid)return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect='move';
+  col.classList.add('drop-over');
+}
+function shipDragLeave(e,col){if(!col.contains(e.relatedTarget))col.classList.remove('drop-over');}
+function shipDrop(e,idx,col){
+  e.preventDefault();
+  col?.classList.remove('drop-over');
+  let gid=ciShipDragGid;
+  if(!gid){try{gid=e.dataTransfer.getData('text/plain');}catch(_){}}
+  ciShipDragGid=null;
+  ciShipRenderPending=false; // the save below re-renders
+  const c=SHIP_BOARD_COLS[idx];
+  if(gid&&c)shipSetStatus(gid,c.status);
+}
+// Shared by drag-and-drop and the per-card status menu.
+async function shipSetStatus(gid,status){
+  const g=window._shipBoardGroups[gid];
+  if(!g)return;
+  if(status===g.status)return; // dropped back on its own column: nothing to save
+  const card=document.querySelector(`.shb-card[data-gid="${gid}"]`);
+  // Move the card straight away so the board feels immediate; a failed save re-renders it back.
+  const idx=SHIP_BOARD_COLS.findIndex(c=>c.status===status);
+  const body=idx>=0?document.getElementById('shb-body-'+idx):null;
+  if(card&&body){body.querySelector('.shb-empty')?.remove();body.prepend(card);}
+  card?.classList.add('saving');
+  const ok=await saveCheckinShipStatus(g.items[0],status);
+  if(ok)showToast(status==='Delivered'?'Marked Delivered ✓':'Moved to '+status+' ✓');
+  else render();
 }
 // Store current items for save callbacks
 window._ciItemMap={};
@@ -2519,7 +2740,8 @@ async function saveInlineNote(milestoneId,note){
 }
 
 function signOut(){
-  document.body.classList.remove('production-mode','proc-mode');
+  document.body.classList.remove('production-mode','proc-mode','ship-board-mode');
+  ciShipView='board';
   sessionStorage.removeItem('ci_name');
   currentDept=null;currentUserName=null;
   if(ciAutoRefreshTimer){clearInterval(ciAutoRefreshTimer);ciAutoRefreshTimer=null;}
