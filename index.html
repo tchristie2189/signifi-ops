@@ -1125,7 +1125,31 @@ function deduplicateReportActivities(items){
 
 const VINYL_TYPES=['Decal','Partial Vinyl','Full Vinyl'];
 const STATUS_OPTS=['Scheduled','In progress','Complete','On hold','Needs date','Print Day','Vacation'];
-const SHIP_STATUS_OPTS=['Pending','Scheduled','Picked up','Shipped','Delivered'];
+// Shipping statuses — same vocabulary and order as the Check-In Shipping board.
+// Delivered is the completed state. Older stored values (Pending, Scheduled,
+// Shipped) are never rewritten automatically; they are read through
+// shipStatusNorm() and shown alongside their board equivalent.
+const SHIP_STATUS_OPTS=['Schedule','Ready for pickup','Picked up','In transit','In customs','Cleared customs','Scheduled for delivery','Delivered'];
+const SHIP_LEGACY_MAP={'pending':'Schedule','scheduled':'Schedule','shipped':'In transit'};
+// Stored value → the board status it represents. Unknown values read as Schedule.
+function shipStatusNorm(raw){
+  const s=String(raw||'').trim().toLowerCase();
+  return SHIP_STATUS_OPTS.find(o=>o.toLowerCase()===s)||SHIP_LEGACY_MAP[s]||'Schedule';
+}
+// 'pre' = not yet collected, 'moving' = collected but not delivered, 'done' = Delivered.
+function shipStatusPhase(raw){
+  const n=shipStatusNorm(raw);
+  return n==='Delivered'?'done':(n==='Schedule'||n==='Ready for pickup')?'pre':'moving';
+}
+// <option> list for a shipping select. A stored value outside the list (a
+// legacy record) stays selected under its own value, so leaving the control
+// untouched — or saving an edit form — never rewrites it.
+function shipStatusOptions(current){
+  const cur=current||'Schedule';
+  const legacy=!SHIP_STATUS_OPTS.includes(cur);
+  return(legacy?`<option value="${esc(cur)}" selected>${esc(shipStatusNorm(cur))} (${esc(cur)})</option>`:'')
+    +SHIP_STATUS_OPTS.map(o=>`<option value="${o}"${!legacy&&o===cur?' selected':''}>${o}</option>`).join('');
+}
 const SOFTWARE_WORK_TYPES=['New UI','Enhancement','Bug Fix','Integration','Configuration','Other'];
 const SOFTWARE_STATUS_OPTS=['Pending','Dev WIP','QA WIP','Bug Fix','Blocked','Complete'];
 
@@ -2610,16 +2634,26 @@ function getShippingStatusAuto(projId,soTag){
   const shipMs=milestones.find(m=>m.project_id===projId&&m.key==='shipping'&&(soTag?m.so_tag===soTag:true));
   const delivMs=milestones.find(m=>m.project_id===projId&&m.key==='delivery'&&(soTag?m.so_tag===soTag:true));
   if(delivMs&&isMilestoneDone(delivMs))return'Delivered';
-  if(shipMs&&isMilestoneDone(shipMs))return'Shipped';
-  if(shipMs&&shipMs.date)return'Scheduled';
-  return'Pending';
+  if(shipMs&&isMilestoneDone(shipMs))return'In transit';
+  return'Schedule';
+}
+// Called when a pick-up or delivery milestone is ticked/unticked. The milestone
+// only tells us the phase (not collected / on its way / delivered), so a stored
+// status that is already in the right phase — e.g. In customs while the pick-up
+// is done — is kept rather than knocked back to the generic value.
+async function syncShippingStatusFromMilestones(projId,soTag){
+  const proj=projects.find(p=>p.id===projId);if(!proj)return;
+  const auto=getShippingStatusAuto(projId,soTag);
+  const stored=soTag?soDetails.find(d=>d.project_id===projId&&d.so_tag===soTag)?.shipping_status:proj.shipping_status;
+  if(stored&&shipStatusPhase(stored)===shipStatusPhase(auto))return;
+  await saveShippingStatus(projId,soTag,auto);
 }
 function getShippingStatus(proj,soTag){
   if(soTag){const soDet=soDetails.find(d=>d.project_id===proj.id&&d.so_tag===soTag);if(soDet?.shipping_status)return soDet.shipping_status;}
   else{if(proj.shipping_status)return proj.shipping_status;}
   return getShippingStatusAuto(proj.id,soTag);
 }
-function shipStatusChipCls(s){return s==='Delivered'?'chip-done':s==='Shipped'?'chip-atrisk':s==='Scheduled'?'chip-active':'chip-future';}
+function shipStatusChipCls(s){const n=shipStatusNorm(s);return n==='Delivered'?'chip-done':n==='Schedule'?(String(s||'')==='Scheduled'?'chip-active':'chip-future'):n==='Ready for pickup'?'chip-active':'chip-atrisk';}
 
 // ── CERTIFICATE OF INSURANCE (Ops Hub Enhancement 2) ────────────
 // Per-SO, not per-project — each SO can be a different physical location
@@ -2682,13 +2716,13 @@ function coiWarning(proj,soTag){
   return'<span title="Certificate of Insurance required before installation" style="font-size:10px;padding:1px 7px;border-radius:10px;background:var(--warning-bg);color:var(--warning);font-weight:700;white-space:nowrap">⚠ COI required</span>';
 }
 function shipStatusDropdown(projId,soTag,current){
-  const s=current||'Pending';
+  const s=current||'Schedule';
   const soArg=soTag?`'${soTag}'`:'null';
-  return`<select class="status-chip ${shipStatusChipCls(s)}" onchange="saveShippingStatus('${projId}',${soArg},this.value);this.className='status-chip '+shipStatusChipCls(this.value)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${SHIP_STATUS_OPTS.map(o=>`<option value="${o}"${o===s?' selected':''}>${o}</option>`).join('')}</select>`;
+  return`<select class="status-chip ${shipStatusChipCls(s)}" onchange="saveShippingStatus('${projId}',${soArg},this.value);this.className='status-chip '+shipStatusChipCls(this.value)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s)}</select>`;
 }
 function adHocShipStatusDropdown(adHocId,current){
-  const s=current||'Pending';
-  return`<select class="status-chip ${shipStatusChipCls(s)}" onchange="saveAdHocShippingStatus('${adHocId}',this.value);this.className='status-chip '+shipStatusChipCls(this.value)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${SHIP_STATUS_OPTS.map(o=>`<option value="${o}"${o===s?' selected':''}>${o}</option>`).join('')}</select>`;
+  const s=current||'Schedule';
+  return`<select class="status-chip ${shipStatusChipCls(s)}" onchange="saveAdHocShippingStatus('${adHocId}',this.value);this.className='status-chip '+shipStatusChipCls(this.value)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s)}</select>`;
 }
 async function saveShippingStatus(projId,soTag,status){
   if(soTag){
@@ -2819,7 +2853,7 @@ async function toggleMilestoneDone(mid,pid,e){
   const _toggledMs=milestones.find(m=>m.id===mid);
   if(_toggledMs&&(_toggledMs.key==='shipping'||_toggledMs.key==='delivery')){
     const _proj=projects.find(p=>p.id===_toggledMs.project_id);
-    if(_proj){await saveShippingStatus(_toggledMs.project_id,_toggledMs.so_tag||null,getShippingStatusAuto(_toggledMs.project_id,_toggledMs.so_tag||null));}
+    if(_proj){await syncShippingStatusFromMilestones(_toggledMs.project_id,_toggledMs.so_tag||null);}
   }
   // Partial re-render — don't reload entire page, just refresh milestones display
   if(currentTab==='projpage'){renderProjPageBody(pid);}
@@ -4222,7 +4256,7 @@ async function setMilestoneDoneState(mid,pid,wantDone){
   const ms=milestones.find(m=>m.id===mid);
   if(ms&&(ms.key==='shipping'||ms.key==='delivery')){
     const proj=projects.find(p=>p.id===ms.project_id);
-    if(proj)await saveShippingStatus(ms.project_id,ms.so_tag||null,getShippingStatusAuto(ms.project_id,ms.so_tag||null));
+    if(proj)await syncShippingStatusFromMilestones(ms.project_id,ms.so_tag||null);
   }
 }
 
@@ -7444,8 +7478,9 @@ const ADHOC_EVENT_SPECS={
 };
 // Completion is judged by each source schedule's OWN status vocabulary:
 //   adhoc shipping  → SHIP_STATUS_OPTS. The ship event is done once the unit
-//                     has left (Picked up / Shipped / Delivered); the delivery
-//                     event only when Delivered.
+//                     has been collected (Picked up through Scheduled for
+//                     delivery, or legacy Shipped); the delivery event only
+//                     when Delivered.
 //   everything else → STATUS_OPTS, done = Complete.
 // A legacy 'Complete' (the old Week dropdown wrote it to shipping rows too)
 // is honoured everywhere so those rows don't resurface as open.
@@ -7454,7 +7489,7 @@ function adHocEventIsDone(source,dept,field,status){
   if(s==='complete'||s==='completed')return true;
   if(source==='adhoc_schedule'&&dept==='shipping'){
     if(s==='delivered')return true;
-    if(field==='ship_date'&&(s==='shipped'||s==='picked up'))return true;
+    if(field==='ship_date'&&shipStatusPhase(s)==='moving')return true;
   }
   return false;
 }
@@ -7671,7 +7706,7 @@ function renderDeptView(dept){
     else{extra='<td class="date-cell">'+fmt(r.trainingDate||r.training_date)+'</td><td class="date-cell">'+fmt(r.installDate||r.install_date)+'</td>';}
     const editOC='openEditAdHoc(&quot;'+dept+'&quot;,'+origIdx+')';
     const delOC='removeAdHoc(&quot;'+dept+'&quot;,'+origIdx+')';
-    const adHocStatusCell=dept==='shipping'&&r.id?'<td>'+adHocShipStatusDropdown(r.id,r.status||'Pending')+'</td>':'<td><span class="status-chip chip-future">'+(r.status||'Pending')+'</span></td>';
+    const adHocStatusCell=dept==='shipping'&&r.id?'<td>'+adHocShipStatusDropdown(r.id,r.status)+'</td>':'<td><span class="status-chip chip-future">'+(r.status||'Pending')+'</span></td>';
     const html='<tr style="background:var(--blue-bg)"><td style="font-weight:500">'+r.name+' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:8px">Ad hoc</span></td><td style="font-family:var(--mono);font-size:11px;color:var(--gray-500)">'+(r.so||'—')+'</td><td>'+(r.client||'—')+'</td><td style="font-size:11px;color:var(--gray-500)">'+(r.pm||'—')+'</td>'+extra+adHocStatusCell+extraAfterStatus+'<td><button onclick="'+editOC+'" style="font-size:11px;color:var(--blue);background:none;border:none;cursor:pointer">Edit</button> <button onclick="'+delOC+'" style="background:none;border:none;cursor:pointer;color:var(--gray-400)">✕</button></td></tr>';
     return{_d:sd,html};
   };
@@ -17522,7 +17557,7 @@ function openEditAdHoc(dept,idx){
           <div class="field"><label>Project / Job name *</label><input id="eh-name" value="${r.name||''}" placeholder="e.g. Acme Corp - Unit 3"></div>
           <div class="field"><label>SO Number</label><input id="eh-so" value="${r.so||''}" placeholder="e.g. S17999" style="font-family:var(--mono)"></div>
           <div class="field"><label>Client</label><input id="eh-client" value="${r.client||''}" placeholder="Client name"></div>
-          <div class="field"><label>Status</label><select id="eh-status">${(isShip?SHIP_STATUS_OPTS:STATUS_OPTS).map(s=>`<option${s===(r.status||'Pending')?' selected':''}>${s}</option>`).join('')}</select></div>
+          <div class="field"><label>Status</label><select id="eh-status">${isShip?shipStatusOptions(r.status):STATUS_OPTS.map(s=>`<option${s===(r.status||'Pending')?' selected':''}>${s}</option>`).join('')}</select></div>
           ${isShip?`
           <div class="field"><label>Pack & ship date</label><input type="date" id="eh-ship" value="${shipDate}"></div>
           <div class="field"><label>Delivery date</label><input type="date" id="eh-delivery" value="${delivDate}"></div>
