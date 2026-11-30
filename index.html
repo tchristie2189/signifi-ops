@@ -2648,7 +2648,36 @@ async function syncShippingStatusFromMilestones(projId,soTag){
   if(stored&&shipStatusPhase(stored)===shipStatusPhase(auto))return;
   await saveShippingStatus(projId,soTag,auto);
 }
+// ── PICK-UP CONFIRMATION (same rule as the Check-in Shipping board) ──
+// The Pack & Ship (key 'shipping') milestone a row depends on, scoped to its
+// SO. A row with no SO uses the project's milestone only on a single-SO
+// project; on a multi-SO project it has no single pick-up to check.
+function shipPickupMs(proj,soTag){
+  if(!proj)return null;
+  const multi=getSOList(proj).length>1;
+  return milestones.filter(m=>m.project_id===proj.id&&m.key==='shipping'&&(soTag?m.so_tag===soTag:!multi))
+    .sort((a,z)=>(a.date||'9999').localeCompare(z.date||'9999'))[0]||null;
+}
+// Pick-up not confirmed: not done by the usual rules (Mark done, N/A, green +
+// checked — isMilestoneDone) and dated today or later, or not dated.
+function shipPickupPending(proj,soTag){
+  const pm=shipPickupMs(proj,soTag);
+  return !!pm&&!isMilestoneDone(pm)&&(!pm.date||daysDiff(pm.date)>=0);
+}
+// Display status. A saved in-motion status (Picked up … Scheduled for
+// delivery, or legacy Shipped) only counts once pick-up is confirmed; until
+// then the row shows Schedule. Display only — nothing is written.
 function getShippingStatus(proj,soTag){
+  const s=getShippingStatusStored(proj,soTag);
+  if(shipStatusPhase(s)==='moving'&&shipPickupPending(proj,soTag))return'Schedule';
+  return s;
+}
+// The saved value being held back, or '' if none.
+function shipStaleStatus(proj,soTag){
+  const s=getShippingStatusStored(proj,soTag);
+  return(shipStatusPhase(s)==='moving'&&shipPickupPending(proj,soTag))?s:'';
+}
+function getShippingStatusStored(proj,soTag){
   if(soTag){const soDet=soDetails.find(d=>d.project_id===proj.id&&d.so_tag===soTag);if(soDet?.shipping_status)return soDet.shipping_status;}
   else{if(proj.shipping_status)return proj.shipping_status;}
   return getShippingStatusAuto(proj.id,soTag);
@@ -2718,7 +2747,34 @@ function coiWarning(proj,soTag){
 function shipStatusDropdown(projId,soTag,current){
   const s=current||'Schedule';
   const soArg=soTag?`'${soTag}'`:'null';
-  return`<select class="status-chip ${shipStatusChipCls(s)}" onchange="saveShippingStatus('${projId}',${soArg},this.value);this.className='status-chip '+shipStatusChipCls(this.value)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s)}</select>`;
+  const stale=shipStaleStatus(projects.find(p=>p.id===projId),soTag);
+  const staleNote=stale?`<span class="ship-stale" title="Saved as ${esc(stale)}. Pick-up isn't confirmed yet, so this shows as Schedule." style="display:block;font-size:9.5px;color:var(--warning);font-weight:600;margin-top:2px;white-space:nowrap">Saved as ${esc(stale)} · pick-up not confirmed</span>`:'';
+  return`<select class="status-chip ${shipStatusChipCls(s)}" data-cur="${esc(s)}" onchange="shipStatusChangeFromUI('${projId}',${soArg},this)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s)}</select>${staleNote}`;
+}
+// Status change made by a person in the Shipping tab. Moving a shipment into
+// an in-motion status while its pick-up is unconfirmed asks first; confirming
+// marks THIS SO's Pack & Ship done, then saves the status for that SO. The
+// automatic milestone sync calls saveShippingStatus() directly and never asks.
+async function shipStatusChangeFromUI(projId,soTag,sel){
+  const status=sel.value,prev=sel.dataset.cur||'Schedule';
+  const proj=projects.find(p=>p.id===projId);
+  const revert=()=>{sel.value=prev;sel.className='status-chip '+shipStatusChipCls(prev);};
+  let confirmed=false;
+  if(shipStatusPhase(status)==='moving'&&shipPickupPending(proj,soTag)){
+    const pm=shipPickupMs(proj,soTag);
+    const soLbl=soTag||getSOList(proj)[0]||proj?.name||'this shipment';
+    const when=pm.date?'scheduled for '+fmt(pm.date):'not scheduled';
+    if(!confirm(`Pick-up for ${soLbl} is ${when} and hasn't been confirmed.\n\nConfirm pick-up and set the status to ${status}?`)){revert();return;}
+    const{data,error}=await sb.from('milestone_done').insert({milestone_id:pm.id,project_id:projId,marked_done:true,marked_by:currentUserName}).select().single();
+    if(error){showToast('⚠ Pick-up not confirmed: '+error.message);revert();return;}
+    milestoneDone[pm.id]=data||{milestone_id:pm.id};
+    confirmed=true;
+  }
+  sel.className='status-chip '+shipStatusChipCls(status);
+  sel.dataset.cur=status;
+  const note=sel.nextElementSibling;if(note&&note.classList&&note.classList.contains('ship-stale'))note.remove();
+  await saveShippingStatus(projId,soTag,status);
+  if(confirmed){showToast('Pick-up confirmed ✓');if(typeof renderDeptView==='function'&&currentTab==='shipping')renderDeptView('shipping');}
 }
 function adHocShipStatusDropdown(adHocId,current){
   const s=current||'Schedule';
