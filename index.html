@@ -626,6 +626,7 @@ body.production-view-active .header-inner{max-width:none;width:100%;padding-left
           <div id="gs-results" style="display:none;position:absolute;top:calc(100% + 6px);right:0;width:320px;background:#1a1a1a;border:1px solid #333;border-radius:var(--radius);z-index:999;max-height:320px;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,0.4)"></div>
         </div>
         <button onclick="openCommandPalette()" title="Command palette" style="font-family:var(--mono);font-size:10px;color:#888;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:6px;padding:4px 8px;cursor:pointer">⌘K</button>
+        <span id="notif-host"></span>
         <span class="hdate" id="hdate"></span>
         <div class="user-chip" id="user-chip">
           <div class="user-avatar" id="user-avatar">?</div>
@@ -1137,7 +1138,19 @@ function shipStatusLabel(s){return SHIP_STATUS_LABEL[s]||s;}
 // Shipment fields stored per SO (so_details) and on ad hoc rows
 // (adhoc_schedule) — columns from migration 2026-12-shipping-workflow.sql.
 // Same lists as Check-in.
-const SHIP_TYPES=['LTL','Dedicated'];
+const SHIP_TYPES=['LTL','Dedicated','By Air – IOR','By Air – Ex-Works'];
+const SHIP_TYPE_AIR_IOR='By Air – IOR';
+// IOR (Importer of Record) process — tracked per SO, shown for By Air – IOR.
+const SHIP_IOR_STATUSES=['Not Started','In Progress','Complete'];
+// Ticket # is required before a NEW shipment moves past Schedule. "New" =
+// its project (or ad hoc row) was created on/after the date stored in the
+// app_settings row below — ONE setting read by both Ops Hub and Check-in,
+// edited in Ops Hub → Settings. No date is built in: the rollout date must
+// be confirmed first. While it is empty the rule is OFF (no shipment is
+// blocked); missing Ticket #s are still flagged everywhere either way.
+const SHIP_TICKET_CUTOFF_SETTING='shipping_ticket_required_from';
+// Columns added by 2026-12-shipping-workflow.sql (probed on load).
+const SHIP_WORKFLOW_COLS=['shipping_type','delivery_method','dedicated_approver_name','dedicated_approval_date','hold_reason','hold_note','hold_previous_status','hold_at','customs_delay_reason','customs_delay_note','ticket_number','carrier_eta','ior_status','in_storage','storage_location','storage_country','storage_moved_at','storage_note'];
 const SHIP_DELIVERY_METHODS=['WG','Dock-to-Dock'];
 const SHIP_DELIVERY_METHOD_LABEL={'WG':'WG (White Glove)','Dock-to-Dock':'Dock-to-Dock'};
 const SHIP_HOLD_REASONS=['Customer not ready','Site not ready','Awaiting customer approval','Awaiting payment / credit release','Missing documents or paperwork','Product or QA issue','Carrier unavailable','Other'];
@@ -1149,9 +1162,39 @@ function shipValidateReason(reason,note){
 }
 function shipValidateDetails(v){
   if(v.shipping_type&&!SHIP_TYPES.includes(v.shipping_type))return'Unknown shipping type.';
+  if(v.ior_status&&!SHIP_IOR_STATUSES.includes(v.ior_status))return'Unknown IOR status.';
+  if(v.carrier_eta&&!/^\d{4}-\d{2}-\d{2}$/.test(v.carrier_eta))return'Carrier ETA must be a date.';
+  if(v.ticket_number&&String(v.ticket_number).length>60)return'Ticket # is too long.';
   if(v.delivery_method&&!SHIP_DELIVERY_METHODS.includes(v.delivery_method))return'Unknown delivery method.';
   if(v.shipping_type==='Dedicated'&&(!String(v.dedicated_approver_name||'').trim()||!v.dedicated_approval_date))return'Dedicated shipments need an approver name and an approval date.';
   return'';
+}
+function shipValidateStorage(v){
+  if(!String(v.storage_location||'').trim())return'Enter the storage location.';
+  if(!String(v.storage_country||'').trim())return'Enter the country.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v.storage_moved_at||''))return'Enter the date it went into storage.';
+  return'';
+}
+function shipTicketMissing(det){return!String(det?.ticket_number||'').trim();}
+// The configured cutoff (YYYY-MM-DD) or null when not set.
+function shipTicketCutoff(){const v=appSettings?.[SHIP_TICKET_CUTOFF_SETTING];const d=typeof v==='string'?v.trim().slice(0,10):'';return/^\d{4}-\d{2}-\d{2}$/.test(d)?d:null;}
+// created = the project's (or ad hoc row's) created_at.
+function shipTicketRequired(created){const cut=shipTicketCutoff();if(!cut)return false;const d=String(created||'').slice(0,10);return/^\d{4}-\d{2}-\d{2}$/.test(d)&&d>=cut;}
+function shipTicketBlocked(det,created,status){
+  return shipTicketRequired(created)&&shipTicketMissing(det)&&!['Schedule','On hold'].includes(shipStatusNorm(status));
+}
+// Carrier ETA saved and different from the planned Delivery date — only when
+// the ETA is new or changed (never on load/refresh).
+function shipEtaNeedsNotice(planned,oldEta,newEta){return!!newEta&&newEta!==(oldEta||null)&&!!planned&&newEta!==planned;}
+function shipEtaDiffDays(planned,eta){return Math.round((new Date(eta+'T00:00:00')-new Date(planned+'T00:00:00'))/86400000);}
+// Turns a Supabase error into something a user can act on.
+function shipFriendlyError(e){
+  const msg=String(e?.message||e||'unknown error');
+  if(e?.code==='PGRST204'||e?.code==='42703'||/could not find the '.*' column|column .* does not exist/i.test(msg))
+    return'the database is missing the new Shipping fields — the update 2026-12-shipping-workflow.sql has not been applied yet. ('+msg+')';
+  if(e?.code==='42501'||/permission denied|row-level security/i.test(msg))return'the database refused the change (permission / security rule). ('+msg+')';
+  if(e?.code==='23514'||/violates check constraint/i.test(msg))return'the database rejected a value (check rule). ('+msg+')';
+  return msg;
 }
 // Dedicated without approval may only sit in Schedule or On hold.
 function shipDedicatedBlocked(det,status){
@@ -2738,7 +2781,7 @@ function shipIsHeld(status){return['On hold','Customs delay'].includes(shipStatu
 function shipHeldScopes(p){
   const soList=getSOList(p);
   const split=soList.length>1&&isProjectFullySplit(milestones.filter(m=>m.project_id===p.id));
-  return(split?soList:[null]).filter(so=>shipIsHeld(getShippingStatus(p,so)));
+  return(split?soList:[null]).filter(so=>!shipInStorage(p.id,so)&&shipIsHeld(getShippingStatus(p,so)));
 }
 // Tags the rows of a project shown only because a shipment on it is held.
 function shipMarkHeldRows(p,heldOnly,rows){
@@ -2816,8 +2859,8 @@ function shipStatusDropdown(projId,soTag,current){
   const stale=shipStaleStatus(projects.find(p=>p.id===projId),soTag);
   const det=shipDetailRow(projId,soTag);
   const staleNote=stale?`<span class="ship-stale" title="Saved as ${esc(stale)}. Pick-up isn't confirmed yet, so this shows as Schedule." style="display:block;font-size:9.5px;color:var(--warning);font-weight:600;margin-top:2px;white-space:nowrap">Saved as ${esc(stale)} · pick-up not confirmed</span>`:'';
-  return`<select class="status-chip ${shipStatusChipCls(s)}" data-cur="${esc(s)}" onchange="shipStatusChangeFromUI('${projId}',${soArg},this)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s,det?.hold_previous_status)}</select>${staleNote}${shipRowMetaHtml(det,s,projects.find(p=>p.id===projId))}
-    <button type="button" class="ship-det-btn" onclick="openShipDetails('${projId}',${soArg})">Details</button>`;
+  return`<select class="status-chip ${shipStatusChipCls(s)}" data-cur="${esc(s)}" onchange="shipStatusChangeFromUI('${projId}',${soArg},this)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s,det?.hold_previous_status)}</select>${staleNote}${shipRowMetaHtml(det,s,projects.find(p=>p.id===projId),{planned:shipPlannedDelivery(projId,soTag),created:projects.find(p=>p.id===projId)?.created_at})}
+    <button type="button" class="ship-det-btn" onclick="openShipDetails('${projId}',${soArg})">Details</button>${!soTag&&isMultiSOProject(projects.find(p=>p.id===projId))?'':`<button type="button" class="ship-det-btn ship-store-btn" onclick="openShipStorage('${projId}',${soArg})">Storage</button>`}`;
 }
 // ── SHIPPING WORKFLOW (shared with Check-in) ──────────────
 // so_details row holding a project shipment's per-SO fields: the row's SO,
@@ -2826,6 +2869,133 @@ function shipDetailRow(projId,soTag){
   const so=effectiveSOFor(projects.find(p=>p.id===projId),soTag);
   return so?soDetails.find(d=>d.project_id===projId&&d.so_tag===so)||null:null;
 }
+// Planned delivery = the SO's Delivery milestone (project-level row: the
+// project's Delivery milestone).
+function shipPlannedDelivery(projId,soTag){
+  const proj=projects.find(p=>p.id===projId);
+  const pMs=milestones.filter(m=>m.project_id===projId&&m.key==='delivery'&&m.date);
+  const own=soTag?pMs.filter(m=>m.so_tag===soTag):pMs;
+  const pool=own.length?own:(soTag&&!isMultiSOProject(proj)?pMs:[]);
+  return pool.map(m=>m.date).sort()[0]||null;
+}
+function shipInStorage(projId,soTag){return!!shipDetailRow(projId,soTag)?.in_storage;}
+// ── IN-APP NOTIFICATIONS ─────────────────────────────────────
+// Table: app_notifications (created by 2026-12-shipping-workflow.sql). One row
+// per recipient. Neither app has email/Teams/push, so this is the delivery
+// path: each person sees their notifications under the 🔔 in Ops Hub and in
+// Daily Check-in. People are matched by the name they sign in with
+// (case/space-insensitive) against the PM / Sales names on the project and
+// the project-team member(s) with the role "Logistics Lead".
+// The same code is in Ops Hub and Check-in — keep them identical.
+const NOTIFY_KIND_ETA='carrier_eta_change';
+let notifRows=[],notifUnavailable=false,notifOpen=false;
+function notifKey(n){return String(n||'').trim().replace(/\s+/g,' ').toLowerCase();}
+function notifEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function notifDiffDays(planned,eta){return Math.round((new Date(eta+'T00:00:00')-new Date(planned+'T00:00:00'))/86400000);}
+// project_team members whose role is "Logistics Lead".
+async function shipLogisticsLeads(projectId){
+  if(!projectId)return{names:[],error:null};
+  try{
+    const{data,error}=await sb.from('project_team').select('name,role').eq('project_id',projectId);
+    if(error)return{names:[],error};
+    return{names:(data||[]).filter(r=>notifKey(r.role)==='logistics lead'&&String(r.name||'').trim()).map(r=>String(r.name).trim()),error:null};
+  }catch(e){return{names:[],error:e};}
+}
+// PM, Sales, Logistics Lead(s) — one entry per person (roles merged); the
+// person who made the change is not notified about their own change.
+function shipEtaRecipients(pm,sales,leads,changedBy){
+  const out=[],by={},self=notifKey(changedBy);
+  const add=(name,role)=>{const k=notifKey(name);if(!k||k===self)return;if(!by[k]){by[k]={name:String(name).trim().replace(/\s+/g,' '),key:k,roles:[]};out.push(by[k]);}if(!by[k].roles.includes(role))by[k].roles.push(role);};
+  add(pm,'PM');add(sales,'Sales');(leads||[]).forEach(n=>add(n,'Logistics Lead'));
+  return out;
+}
+// c: {scope, projectId, soTag, adhocId, label, planned, oldEta, newEta, changedBy, recipients}
+// dedupe_key makes the same change (same shipment, same old→new ETA, same
+// person, same day) produce ONE notification even if it is saved twice or
+// from both apps; the database enforces it with a unique index.
+function shipEtaNotificationRows(c){
+  const d=notifDiffDays(c.planned,c.newEta);
+  const title='Carrier ETA changed — '+c.label;
+  const body='Planned delivery '+fmt(c.planned)+' · Carrier ETA '+fmt(c.newEta)+' ('+(d>0?d+' day'+(d===1?'':'s')+' late':Math.abs(d)+' day'+(Math.abs(d)===1?'':'s')+' early')+')'
+    +(c.oldEta?' · previous ETA '+fmt(c.oldEta):'')+' · changed by '+c.changedBy;
+  const day=new Date().toISOString().slice(0,10);
+  return c.recipients.map(r=>({recipient_name:r.name,recipient_key:r.key,recipient_role:r.roles.join(', '),kind:NOTIFY_KIND_ETA,
+    project_id:c.projectId||null,so_tag:c.soTag||null,adhoc_id:c.adhocId||null,title,body,
+    planned_date:c.planned,old_eta:c.oldEta||null,new_eta:c.newEta,changed_by:c.changedBy,
+    dedupe_key:['eta',c.scope,c.oldEta||'none',c.newEta,r.key,day].join('|')}));
+}
+// Sends only when the ETA was entered/changed AND differs from the planned
+// Delivery date. Returns {needed, sent, recipients, error, note}.
+async function shipSendEtaNotifications(c){
+  if(!shipEtaNeedsNotice(c.planned,c.oldEta,c.newEta))return{needed:false,sent:0,recipients:[]};
+  const leads=await shipLogisticsLeads(c.projectId);
+  const recipients=shipEtaRecipients(c.pm,c.sales,leads.names,c.changedBy);
+  if(!recipients.length)return{needed:true,sent:0,recipients:[],note:'there is no PM, Sales person or Logistics Lead (other than you) on this shipment'};
+  const rows=shipEtaNotificationRows({...c,recipients});
+  try{
+    const{error}=await sb.from('app_notifications').upsert(rows,{onConflict:'dedupe_key',ignoreDuplicates:true});
+    if(error)return{needed:true,sent:0,recipients,error};
+  }catch(e){return{needed:true,sent:0,recipients,error:e};}
+  return{needed:true,sent:rows.length,recipients,leadsError:leads.error};
+}
+function shipEtaResultText(res){
+  const who=r=>r.name+' ('+r.roles.join(', ')+')';
+  if(!res||!res.needed)return'';
+  if(res.error)return'Carrier ETA saved, but NO notification was sent: '+(typeof shipFriendlyError==='function'?shipFriendlyError(res.error):(typeof ciShipFriendlyError==='function'?ciShipFriendlyError(res.error):res.error.message))+' — the app_notifications table comes from 2026-12-shipping-workflow.sql.';
+  if(!res.sent)return'Carrier ETA saved — nobody was notified because '+res.note+'.';
+  return'Carrier ETA saved — notified '+res.recipients.map(who).join(', ')+(res.leadsError?' (Logistics Lead could not be looked up)':'')+'.';
+}
+// Inbox (🔔) for the signed-in person.
+function notifBellHtml(){
+  return`<span id="notif-wrap" style="position:relative;display:inline-flex;align-items:center">
+    <button type="button" id="notif-bell" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" onclick="notifToggle()" style="position:relative;font-size:15px;line-height:1;padding:5px 8px;border-radius:20px;border:1px solid #333;background:transparent;color:inherit;cursor:pointer">🔔<span id="notif-count" style="display:none;position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#dc2626;color:white;font-size:10px;font-weight:700;line-height:16px;text-align:center"></span></button>
+    <div id="notif-panel" role="dialog" aria-label="Notifications" hidden style="position:absolute;top:calc(100% + 8px);right:0;width:min(360px,90vw);max-height:440px;overflow-y:auto;background:white;color:#111;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);z-index:1000;text-align:left"></div>
+  </span>`;
+}
+async function notifLoad(){
+  const k=notifKey(currentUserName);
+  if(!k){notifRows=[];notifRender();return;}
+  try{
+    const{data,error}=await sb.from('app_notifications').select('*').eq('recipient_key',k).order('created_at',{ascending:false}).limit(50);
+    if(error){notifUnavailable=true;notifRows=[];}else{notifUnavailable=false;notifRows=data||[];}
+  }catch(e){notifUnavailable=true;notifRows=[];}
+  notifRender();
+}
+function notifRender(){
+  const unread=notifRows.filter(r=>!r.read_at).length;
+  const c=document.getElementById('notif-count');
+  if(c){c.textContent=unread>99?'99+':String(unread);c.style.display=unread?'':'none';}
+  const bell=document.getElementById('notif-bell');
+  if(bell){bell.setAttribute('aria-expanded',String(notifOpen));bell.title=notifUnavailable?'Notifications are not set up yet':(unread?unread+' unread':'No unread notifications');}
+  const p=document.getElementById('notif-panel');
+  if(!p)return;
+  p.hidden=!notifOpen;
+  if(!notifOpen)return;
+  const head=`<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #f1f1f1"><b style="font-size:13px">Notifications</b>${unread?`<button type="button" id="notif-mark-all" onclick="notifMarkAllRead()" style="margin-left:auto;font-size:11px;font-weight:600;border:1px solid #e5e7eb;background:white;border-radius:8px;padding:3px 8px;cursor:pointer">Mark all read</button>`:''}</div>`;
+  if(notifUnavailable){p.innerHTML=head+`<div id="notif-unavailable" style="padding:14px 12px;font-size:12px;color:#92400e">Notifications aren't set up yet — the database update <b>2026-12-shipping-workflow.sql</b> (app_notifications table) hasn't been applied.</div>`;return;}
+  if(!notifRows.length){p.innerHTML=head+`<div style="padding:14px 12px;font-size:12px;color:#6b7280">Nothing for ${notifEsc(currentUserName||'you')} yet.</div>`;return;}
+  p.innerHTML=head+notifRows.map(r=>`<div class="notif-item" data-id="${notifEsc(r.id)}" style="padding:10px 12px;border-bottom:1px solid #f5f5f5;${r.read_at?'opacity:.6':''}">
+    <div style="display:flex;gap:6px;align-items:flex-start">${r.read_at?'':'<span aria-label="unread" style="margin-top:5px;width:7px;height:7px;border-radius:50%;background:#dc2626;flex:0 0 auto"></span>'}<div style="font-size:12.5px;font-weight:700;line-height:1.35">${notifEsc(r.title)}</div></div>
+    <div style="font-size:12px;color:#374151;margin-top:3px;line-height:1.4">${notifEsc(r.body)}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:5px;font-size:10.5px;color:#6b7280">For you as ${notifEsc(r.recipient_role||'')}${r.created_at?' · '+notifEsc(String(r.created_at).slice(0,16).replace('T',' ')):''}${r.read_at?'':`<button type="button" class="notif-read" onclick="notifMarkRead('${notifEsc(r.id)}')" style="margin-left:auto;font-size:10.5px;font-weight:600;border:1px solid #e5e7eb;background:white;border-radius:8px;padding:2px 7px;cursor:pointer">Mark read</button>`}</div>
+  </div>`).join('');
+}
+function notifToggle(){notifOpen=!notifOpen;notifRender();}
+async function notifMarkRead(id){
+  const r=notifRows.find(x=>String(x.id)===String(id));if(!r)return;
+  const now=new Date().toISOString();
+  const{error}=await sb.from('app_notifications').update({read_at:now}).eq('id',r.id);
+  if(error){showToast('⚠ Could not mark as read: '+(error.message||error));return;}
+  r.read_at=now;notifRender();
+}
+async function notifMarkAllRead(){
+  const k=notifKey(currentUserName);if(!k)return;
+  const now=new Date().toISOString();
+  const{error}=await sb.from('app_notifications').update({read_at:now}).eq('recipient_key',k).is('read_at',null);
+  if(error){showToast('⚠ Could not mark as read: '+(error.message||error));return;}
+  notifRows.forEach(r=>{if(!r.read_at)r.read_at=now;});notifRender();
+}
+
 // Writes per-SO fields. Returns the error, or null once saved; local data is
 // changed only after the write succeeds. insertDefaults apply to a new row only.
 async function shipWriteSODetail(projId,so,fields,insertDefaults){
@@ -2836,11 +3006,19 @@ async function shipWriteSODetail(projId,so,fields,insertDefaults){
 }
 // Small line(s) under the status: Sales, type / method, Dedicated approval,
 // carrier + tracking/PRO, hold reason, customs delay.
-function shipRowMetaHtml(det,status,proj){
-  det=det||{};const st=shipStatusNorm(status);
+function shipRowMetaHtml(det,status,proj,ctx){
+  det=det||{};ctx=ctx||{};const st=shipStatusNorm(status);
   const line=(t,c)=>`<div style="font-size:10px;line-height:1.35;margin-top:2px;${c||'color:var(--gray-500)'}">${t}</div>`;
   const out=[];
   if(proj?.sales)out.push(line('Sales: '+esc(proj.sales)));
+  if(!shipTicketMissing(det))out.push(line('🎫 Ticket #'+esc(det.ticket_number),'color:var(--gray-700);font-weight:600'));
+  else if(st!=='Delivered'){const req=shipTicketRequired(ctx.created);out.push(`<div class="ship-ticket-missing" style="margin-top:2px"><span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:9px;background:${req?'var(--red-bg,#fee2e2)':'var(--warning-bg)'};color:${req?'var(--red)':'var(--warning)'}">🎫 Ticket missing${req?' · required past Schedule':''}</span></div>`);}
+  if(det.shipping_type===SHIP_TYPE_AIR_IOR||det.ior_status){const ior=det.ior_status||'Not Started';out.push(line('IOR: '+esc(ior),'font-weight:700;color:'+(ior==='Complete'?'var(--green,#166534)':ior==='In Progress'?'var(--blue)':'var(--warning)')));}
+  if(det.carrier_eta){
+    const pl=ctx.planned;
+    if(pl&&pl!==det.carrier_eta){const d=shipEtaDiffDays(pl,det.carrier_eta);out.push(line('📅 Planned '+fmt(pl)+' · Carrier ETA <b>'+fmt(det.carrier_eta)+'</b> ('+(d>0?d+'d late':Math.abs(d)+'d early')+')','font-weight:600;color:'+(d>0?'var(--red)':'var(--blue)')));}
+    else out.push(line('📅 Carrier ETA '+fmt(det.carrier_eta)+(pl?' · on plan':'')));
+  }
   const tm=[det.shipping_type,det.delivery_method?SHIP_DELIVERY_METHOD_LABEL[det.delivery_method]||det.delivery_method:''].filter(Boolean).join(' · ');
   if(tm)out.push(line(esc(tm),'color:var(--gray-700);font-weight:600'));
   if(det.shipping_type==='Dedicated')out.push(det.dedicated_approver_name&&det.dedicated_approval_date
@@ -2872,10 +3050,11 @@ function shipReasonModal({title,reasons,label}){
 // Rules every status change goes through: Dedicated approval, On hold reason
 // + remembered previous status, release, Customs delay reason.
 // Returns {status, extra} or null when blocked or cancelled.
-async function shipPrepareChange(det,from,status){
+async function shipPrepareChange(det,from,status,created,label){
   from=shipStatusNorm(from);
   if(status==='__prev')status=shipStatusNorm(det?.hold_previous_status||'Schedule');
-  if(shipDedicatedBlocked(det,status)){showToast('⚠ Dedicated shipment — add the approver name and approval date (Details) first');return null;}
+  if(shipDedicatedBlocked(det,status)){showToast('⚠ Dedicated shipment — add the approver name and approval date (Details) first',6000);return null;}
+  if(shipTicketBlocked(det,created,status)){showToast('⚠ Ticket # required — add the ticket number in Details before moving '+(label||'this shipment')+' past Schedule',6000);return null;}
   const extra={};
   if(status==='On hold'&&from!=='On hold'){
     const r=await shipReasonModal({title:'Put shipment on hold',reasons:SHIP_HOLD_REASONS,label:'Hold reason'});
@@ -2899,10 +3078,10 @@ async function shipStatusChangeFromUI(projId,soTag,sel){
   const proj=projects.find(p=>p.id===projId);
   const revert=()=>{sel.value=prev;sel.className='status-chip '+shipStatusChipCls(prev);};
   const det=shipDetailRow(projId,soTag);
-  const prep=await shipPrepareChange(det,prev,sel.value);
+  const so=effectiveSOFor(proj,soTag);
+  const prep=await shipPrepareChange(det,prev,sel.value,proj?.created_at,(proj?.name||'')+(so?' '+so:''));
   if(!prep){revert();return;}
   const status=prep.status;
-  const so=effectiveSOFor(proj,soTag);
   if(Object.keys(prep.extra).length&&!so){showToast('⚠ Split this project by SO first — hold and customs details are stored per SO');revert();return;}
   let confirmed=false;
   if(shipStatusPhase(status)==='moving'&&shipPickupPending(proj,soTag)){
@@ -2920,7 +3099,7 @@ async function shipStatusChangeFromUI(projId,soTag,sel){
   sel.disabled=false;
   if(res.error){
     revert();
-    shipReportSaveError(res,confirmed?'Pick-up was confirmed, but the status was not saved':'Status not saved');
+    shipReportSaveError(res,confirmed?'Pick-up was confirmed, but the status was not saved':'Status not saved',{label:(proj?.name||'')+(so?' '+so:''),prev:shipStatusLabel(shipStatusNorm(prev))});
     return;
   }
   sel.className='status-chip '+shipStatusChipCls(status);
@@ -2929,6 +3108,7 @@ async function shipStatusChangeFromUI(projId,soTag,sel){
   if(prep.extra.hold_reason)logActivity('shipment on hold','shipping',(proj?.name||'')+(so?' '+so:''),projId,shipStatusLabel(shipStatusNorm(prev)),prep.extra.hold_reason+(prep.extra.hold_note?' — '+prep.extra.hold_note:''));
   else if(prep.extra.customs_delay_reason)logActivity('customs delay','shipping',(proj?.name||'')+(so?' '+so:''),projId,shipStatusLabel(shipStatusNorm(prev)),prep.extra.customs_delay_reason+(prep.extra.customs_delay_note?' — '+prep.extra.customs_delay_note:''));
   else if('hold_reason' in prep.extra)logActivity('shipment released from hold','shipping',(proj?.name||'')+(so?' '+so:''),projId,'On hold',shipStatusLabel(status));
+  else logActivity('shipping status','shipping',(proj?.name||'')+(so?' '+so:''),projId,shipStatusLabel(shipStatusNorm(prev)),shipStatusLabel(status));
   if(confirmed)showToast('Pick-up confirmed ✓');
   if(typeof renderDeptView==='function'&&currentTab==='shipping')renderDeptView('shipping');
 }
@@ -2936,46 +3116,64 @@ async function shipAdHocStatusChangeFromUI(adHocId,sel){
   const prev=sel.dataset.cur||'Schedule';
   const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(adHocId));
   const revert=()=>{sel.value=prev;sel.className='status-chip '+shipStatusChipCls(prev);};
-  const prep=await shipPrepareChange(r,prev,sel.value);
+  const prep=await shipPrepareChange(r,prev,sel.value,r?.created_at,r?.name);
   if(!prep){revert();return;}
   sel.disabled=true;
   const{error}=await sb.from('adhoc_schedule').update({status:prep.status,...prep.extra}).eq('id',adHocId);
   sel.disabled=false;
-  if(error){revert();shipReportSaveError({error});return;}
+  if(error){revert();shipReportSaveError({error},'Status not saved',{label:r?.name||'This shipment',prev:shipStatusLabel(shipStatusNorm(prev))});return;}
   if(r)Object.assign(r,{status:prep.status,...prep.extra});
   sel.dataset.cur=prep.status;sel.className='status-chip '+shipStatusChipCls(prep.status);
   if(prep.extra.hold_reason)logActivity('shipment on hold','shipping',r?.name||'',r?.project_id||null,shipStatusLabel(shipStatusNorm(prev)),prep.extra.hold_reason);
+  else logActivity('shipping status','shipping',r?.name||'',r?.project_id||null,shipStatusLabel(shipStatusNorm(prev)),shipStatusLabel(prep.status));
   if(typeof renderDeptView==='function'&&currentTab==='shipping')renderDeptView('shipping');
 }
-// Shipping type / delivery method / Dedicated approval editor.
-function shipDetailsForm(det,title,onSave){
-  det=det||{};
-  const opt=(list,cur,lbl)=>'<option value="">—</option>'+list.map(x=>`<option value="${x}"${x===cur?' selected':''}>${esc(lbl?.[x]||x)}</option>`).join('');
+// Shipment details editor: Ticket #, type, IOR status, delivery method,
+// Dedicated approval, Carrier ETA (with the planned delivery beside it).
+function shipDetailsForm(det,title,onSave,ctx){
+  det=det||{};ctx=ctx||{};
+  const opt=(list,cur,lbl)=>'<option value="">—</option>'+list.map(x=>`<option value="${esc(x)}"${x===cur?' selected':''}>${esc(lbl?.[x]||x)}</option>`).join('');
   const root=document.getElementById('modal-root');
-  root.innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:440px" role="dialog" aria-modal="true" aria-labelledby="shd-title" onclick="event.stopPropagation()">
+  root.innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:460px" role="dialog" aria-modal="true" aria-labelledby="shd-title" onclick="event.stopPropagation()">
     <div class="modal-title" id="shd-title">${esc(title)}</div>
+    <div class="field" style="margin-bottom:10px"><label for="shd-ticket">Ticket #${shipTicketRequired(ctx.created)?' (required before this shipment moves past Schedule)':''}</label><input id="shd-ticket" value="${esc(det.ticket_number||'')}" placeholder="e.g. 48213" autocomplete="off"></div>
     <div class="field" style="margin-bottom:10px"><label for="shd-type">Shipping type</label><select id="shd-type">${opt(SHIP_TYPES,det.shipping_type)}</select></div>
+    <div id="shd-ior"${det.shipping_type===SHIP_TYPE_AIR_IOR||det.ior_status?'':' hidden'}><div class="field" style="margin-bottom:10px"><label for="shd-ior-st">IOR status</label><select id="shd-ior-st">${opt(SHIP_IOR_STATUSES,det.ior_status)}</select></div></div>
     <div class="field" style="margin-bottom:10px"><label for="shd-method">Delivery method</label><select id="shd-method">${opt(SHIP_DELIVERY_METHODS,det.delivery_method,SHIP_DELIVERY_METHOD_LABEL)}</select></div>
     <div id="shd-ded"${det.shipping_type==='Dedicated'?'':' hidden'}>
       <div class="field" style="margin-bottom:10px"><label for="shd-appr">Approver name (required for Dedicated)</label><input id="shd-appr" value="${esc(det.dedicated_approver_name||'')}"></div>
       <div class="field" style="margin-bottom:10px"><label for="shd-date">Approval date (required for Dedicated)</label><input id="shd-date" type="date" value="${esc(det.dedicated_approval_date||'')}"></div>
     </div>
+    <div class="field" style="margin-bottom:10px"><label for="shd-eta">Carrier ETA <span style="font-weight:400;color:var(--gray-500)">· planned delivery ${ctx.planned?fmt(ctx.planned):'not set'}</span></label><input id="shd-eta" type="date" value="${esc(det.carrier_eta||'')}"></div>
     ${det.carrier||det.tracking_number?`<div style="font-size:11px;color:var(--gray-500);margin-bottom:8px">Carrier ${esc(det.carrier||'—')} · Tracking / PRO ${esc(det.tracking_number||'—')} — edit in the SO configuration</div>`:''}
     <div id="shd-err" role="alert" style="color:var(--red);font-size:12px;font-weight:600;min-height:16px"></div>
     <div class="modal-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button type="button" class="btn btn-primary" id="shd-ok">Save</button></div>
   </div></div>`;
   const type=root.querySelector('#shd-type');
-  type.onchange=()=>{root.querySelector('#shd-ded').hidden=type.value!=='Dedicated';};
+  type.onchange=()=>{root.querySelector('#shd-ded').hidden=type.value!=='Dedicated';if(type.value===SHIP_TYPE_AIR_IOR)root.querySelector('#shd-ior').hidden=false;};
   root.querySelector('#shd-ok').onclick=async()=>{
     const ded=type.value==='Dedicated';
     const v={shipping_type:type.value||null,delivery_method:root.querySelector('#shd-method').value||null,
       dedicated_approver_name:ded?(root.querySelector('#shd-appr').value.trim()||null):null,
-      dedicated_approval_date:ded?(root.querySelector('#shd-date').value||null):null};
+      dedicated_approval_date:ded?(root.querySelector('#shd-date').value||null):null,
+      ior_status:root.querySelector('#shd-ior-st').value||null,
+      ticket_number:root.querySelector('#shd-ticket').value.trim()||null,
+      carrier_eta:root.querySelector('#shd-eta').value||null};
     const e=shipValidateDetails(v);
     if(e){root.querySelector('#shd-err').textContent=e;return;}
+    const oldEta=det.carrier_eta||null,oldTicket=det.ticket_number||null;
     const err=await onSave(v);
-    if(err){root.querySelector('#shd-err').textContent='Not saved: '+(err.message||err);return;}
-    closeModal();showToast('Shipment details saved ✓');
+    if(err){root.querySelector('#shd-err').textContent='Not saved: '+shipFriendlyError(err);return;}
+    const changes=[];
+    if((v.ticket_number||null)!==oldTicket)changes.push('Ticket # '+(v.ticket_number||'(cleared)'));
+    if((v.carrier_eta||null)!==oldEta)changes.push('Carrier ETA '+(v.carrier_eta||'(cleared)'));
+    logActivity('shipment details','shipping',ctx.name||title,ctx.projectId||null,'',[v.shipping_type,v.delivery_method,v.dedicated_approver_name,v.ior_status?'IOR '+v.ior_status:'',...changes].filter(Boolean).join(' · '));
+    closeModal();
+    const nres=await shipSendEtaNotifications({scope:ctx.scope,projectId:ctx.projectId,soTag:ctx.soTag,adhocId:ctx.adhocId,label:ctx.name||title,
+      planned:ctx.planned,oldEta,newEta:v.carrier_eta||null,pm:ctx.pm,sales:ctx.sales,changedBy:currentUserName||'Unknown'});
+    if(nres.needed&&nres.error)shipSetSaveError('⚠ '+shipEtaResultText(nres));
+    else showToast(nres.needed?shipEtaResultText(nres):'Shipment details saved ✓',nres.needed?6000:2500);
+    if(nres.sent)notifLoad();
     if(typeof renderDeptView==='function'&&currentTab==='shipping')renderDeptView('shipping');
   };
 }
@@ -2983,19 +3181,130 @@ function openShipDetails(projId,soTag){
   const proj=projects.find(p=>p.id===projId);
   const so=effectiveSOFor(proj,soTag);
   if(!so){showToast('⚠ Split this project by SO first — shipment details are stored per SO');return;}
-  shipDetailsForm(shipDetailRow(projId,soTag),'Shipment details · '+(proj?.name||'')+' '+so,async v=>{
-    const err=await shipWriteSODetail(projId,so,v);
-    if(!err)logActivity('shipment details','shipping',(proj?.name||'')+' '+so,projId,'',[v.shipping_type,v.delivery_method,v.dedicated_approver_name].filter(Boolean).join(' · '));
-    return err;
-  });
+  const name=(proj?.name||'')+' '+so;
+  shipDetailsForm(shipDetailRow(projId,soTag),'Shipment details · '+name,v=>shipWriteSODetail(projId,so,v),
+    {name,projectId:projId,soTag:so,scope:projId+':'+so,planned:shipPlannedDelivery(projId,soTag),created:proj?.created_at,pm:proj?.pm,sales:proj?.sales});
 }
 function openShipDetailsAdHoc(adHocId){
   const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(adHocId));
+  const lp=r?.project_id?projects.find(p=>p.id===r.project_id):null;
   shipDetailsForm(r,'Shipment details · '+(r?.name||''),async v=>{
     const{error}=await sb.from('adhoc_schedule').update(v).eq('id',adHocId);
     if(!error&&r)Object.assign(r,v);
     return error;
+  },{name:(r?.name||'')+(r?.so?' '+r.so:''),projectId:r?.project_id||null,adhocId:adHocId,scope:'adhoc:'+adHocId,planned:r?.delivery_date||r?.deliveryDate||null,created:r?.created_at,pm:r?.pm||lp?.pm,sales:lp?.sales});
+}
+
+// ── STORAGE ────────────────────────────────────────────────
+// Physically stored SOs, tracked separately from On hold. A stored SO keeps
+// its saved status but leaves the active Shipping table and is never
+// overdue. Fields (so_details / adhoc_schedule): in_storage, storage_location,
+// storage_country, storage_moved_at, storage_note — same as Check-in.
+let shipTab='active';
+function setShipTab(t){shipTab=t==='storage'?'storage':'active';renderDeptView('shipping');}
+function shipStoredRows(){
+  const out=[];
+  soDetails.filter(d=>d.in_storage).forEach(d=>{const p=projects.find(x=>x.id===d.project_id);if(p)out.push({kind:'so',det:d,proj:p,so:d.so_tag});});
+  (adHocRows.shipping||[]).filter(r=>r.in_storage).forEach(r=>out.push({kind:'adhoc',det:r,proj:r.project_id?projects.find(p=>p.id===r.project_id):null,so:r.so||''}));
+  return out.sort((a,z)=>String(a.det.storage_moved_at||'').localeCompare(String(z.det.storage_moved_at||'')));
+}
+function shipStorageWriterSO(projId,so){return f=>shipWriteSODetail(projId,so,f);}
+function shipStorageWriterAdHoc(id){
+  const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(id));
+  return async f=>{const{error}=await sb.from('adhoc_schedule').update(f).eq('id',id);if(!error&&r)Object.assign(r,f);return error||null;};
+}
+// Storage dialog. rows: [{label, projectId, write(fields)->error|null}]; or
+// pickProject:true to choose a project and tick only the SOs actually stored.
+function shipStorageDialog({title,rows,values,pickProject}){
+  const v=values||{};
+  const root=document.getElementById('modal-root');
+  const projOpts=pickProject?projects.filter(p=>getSOList(p).length).map(p=>`<option value="${esc(p.name)}"></option>`).join(''):'';
+  root.innerHTML=`<div class="modal-backdrop" onclick="closeModal()"><div class="modal" style="width:480px" role="dialog" aria-modal="true" aria-labelledby="sts-title" onclick="event.stopPropagation()">
+    <div class="modal-title" id="sts-title">${esc(title)}</div>
+    ${pickProject?`<div class="field" style="margin-bottom:10px"><label for="sts-proj">Project</label><input id="sts-proj" list="sts-projlist" placeholder="Start typing a project name…" autocomplete="off"><datalist id="sts-projlist">${projOpts}</datalist></div>
+      <div style="font-size:11px;font-weight:600;color:var(--gray-700);margin-bottom:4px">Select only the SOs that are physically in storage</div>
+      <div id="sts-sos" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;border:1px solid var(--gray-200);border-radius:var(--radius);padding:8px;font-size:13px;margin-bottom:10px"><span style="color:var(--gray-500)">Choose a project first.</span></div>`
+      :`<div style="font-size:12px;color:var(--gray-700);margin-bottom:8px">${rows.map(x=>esc(x.label)).join('<br>')}</div>`}
+    <div class="field" style="margin-bottom:10px"><label for="sts-loc">Storage location</label><input id="sts-loc" value="${esc(v.storage_location||'')}" placeholder="e.g. USA"></div>
+    <div class="field" style="margin-bottom:10px"><label for="sts-country">Country</label><input id="sts-country" value="${esc(v.storage_country||'')}" placeholder="e.g. USA"></div>
+    <div class="field" style="margin-bottom:10px"><label for="sts-date">Date moved into storage</label><input id="sts-date" type="date" value="${esc(v.storage_moved_at||new Date().toISOString().slice(0,10))}"></div>
+    <div class="field" style="margin-bottom:10px"><label for="sts-note">Note <span style="font-weight:400;color:var(--gray-500)">(optional)</span></label><textarea id="sts-note" rows="2">${esc(v.storage_note||'')}</textarea></div>
+    <div id="sts-err" role="alert" style="color:var(--red);font-size:12px;font-weight:600;min-height:16px"></div>
+    <div class="modal-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button type="button" class="btn btn-primary" id="sts-ok">Save</button></div>
+  </div></div>`;
+  let pick=rows||[];
+  if(pickProject){
+    const inp=root.querySelector('#sts-proj');
+    inp.oninput=()=>{
+      const p=projects.find(x=>x.name===inp.value.trim());
+      const box=root.querySelector('#sts-sos');
+      if(!p){box.innerHTML='<span style="color:var(--gray-500)">Choose a project first.</span>';pick=[];return;}
+      pick=getSOList(p).map(so=>{const det=soDetails.find(d=>d.project_id===p.id&&d.so_tag===so);return{so,det,label:p.name+' '+so,projectId:p.id,write:shipStorageWriterSO(p.id,so)};});
+      box.innerHTML=pick.map((x,i)=>`<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="sts-so" data-i="${i}"${x.det?.in_storage?' disabled':''}> <span style="font-family:var(--mono);font-weight:700;color:var(--red)">${esc(x.so)}</span> <span style="color:var(--gray-500);font-size:12px">${x.det?.in_storage?'already in storage ('+esc(x.det.storage_location||'')+')':esc(shipStatusLabel(shipStatusNorm(getShippingStatus(p,isMultiSOProject(p)?x.so:null))))}</span></label>`).join('');
+    };
+  }
+  return new Promise(resolve=>{
+    root.querySelector('#sts-ok').onclick=async()=>{
+      const f={in_storage:true,storage_location:root.querySelector('#sts-loc').value.trim(),storage_country:root.querySelector('#sts-country').value.trim(),
+        storage_moved_at:root.querySelector('#sts-date').value,storage_note:root.querySelector('#sts-note').value.trim()||null};
+      const e=shipValidateStorage(f);
+      if(e){root.querySelector('#sts-err').textContent=e;return;}
+      const chosen=pickProject?[...root.querySelectorAll('.sts-so:checked')].map(c=>pick[+c.dataset.i]):pick;
+      if(!chosen.length){root.querySelector('#sts-err').textContent='Tick at least one SO.';return;}
+      const ok=[],bad=[];
+      for(const x of chosen){const err=await x.write(f);if(err)bad.push(x.label+': '+shipFriendlyError(err));else{ok.push(x.label);logActivity(values?'storage details':'moved to storage','shipping',x.label,x.projectId||null,'',f.storage_location+', '+f.storage_country+' · '+f.storage_moved_at+(f.storage_note?' · '+f.storage_note:''));}}
+      if(bad.length){
+        root.querySelector('#sts-err').textContent=(ok.length?'Saved: '+ok.join(', ')+'. ':'')+'Not saved — '+bad.join('; ');
+        resolve(false);return;
+      }
+      closeModal();showToast((values?'Storage details saved':'Moved to storage')+' ✓ — '+ok.join(', '),4000);
+      if(currentTab==='shipping')renderDeptView('shipping');resolve(true);
+    };
   });
+}
+function openShipStorage(projId,soTag){
+  const proj=projects.find(p=>p.id===projId);
+  const so=effectiveSOFor(proj,soTag);
+  if(!so){showToast('⚠ Storage is tracked per SO — split this project by SO first');return;}
+  return shipStorageDialog({title:'Move to storage',rows:[{label:(proj?.name||'')+' '+so,projectId:projId,write:shipStorageWriterSO(projId,so)}]});
+}
+function openShipStorageAdHoc(id){
+  const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(id));
+  return shipStorageDialog({title:'Move to storage',rows:[{label:r?.name||'',projectId:r?.project_id||null,write:shipStorageWriterAdHoc(id)}]});
+}
+function openShipStorageBulk(){return shipStorageDialog({title:'Move SOs to storage',pickProject:true});}
+function shipStoredRowLabel(x){return(x.proj?.name||x.det.name||'')+(x.so?' '+x.so:'');}
+function editShipStorage(i){
+  const x=shipStoredRows()[i];if(!x)return;
+  return shipStorageDialog({title:'Storage details',rows:[{label:shipStoredRowLabel(x),projectId:x.proj?.id||null,write:x.kind==='so'?shipStorageWriterSO(x.det.project_id,x.so):shipStorageWriterAdHoc(x.det.id)}],values:x.det});
+}
+// Leaving storage: back in the active Shipping table with its saved status.
+async function returnShipFromStorage(i){
+  const x=shipStoredRows()[i];if(!x)return false;
+  const write=x.kind==='so'?shipStorageWriterSO(x.det.project_id,x.so):shipStorageWriterAdHoc(x.det.id);
+  const before=x.det.storage_location+', '+x.det.storage_country;
+  const err=await write({in_storage:false,storage_location:null,storage_country:null,storage_moved_at:null,storage_note:null});
+  if(err){shipSetSaveError('⚠ '+shipStoredRowLabel(x)+' is still in storage — the save failed: '+shipFriendlyError(err));return false;}
+  logActivity('returned from storage','shipping',shipStoredRowLabel(x),x.proj?.id||null,before,'Active shipping · '+shipStatusLabel(shipStatusNorm(x.det.shipping_status||x.det.status||'')));
+  showToast('Returned to Shipping ✓ — '+shipStoredRowLabel(x));renderDeptView('shipping');return true;
+}
+function renderShipStorageTab(){
+  const list=shipStoredRows();
+  const body=list.map((x,i)=>{
+    const d=x.det,days=d.storage_moved_at?-daysDiff(d.storage_moved_at):null;
+    return`<tr data-storage-row="${i}"><td style="font-weight:500">${esc(x.proj?.name||d.name||'')}${x.kind==='adhoc'?' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:8px">Ad hoc</span>':''}</td><td style="font-family:var(--mono);font-size:11px;color:var(--red);font-weight:600">${esc(x.so||'')}</td><td>${esc(x.proj?.client||d.client||'')}</td><td style="font-size:11px;color:var(--gray-500)">${esc(x.proj?.pm||d.pm||'')}</td><td style="font-size:11px;color:var(--gray-500)">${esc(x.proj?.sales||'')}</td><td style="font-weight:600;color:#0f766e">${esc(d.storage_location||'')}</td><td>${esc(d.storage_country||'')}</td><td class="date-cell">${fmt(d.storage_moved_at)}${days!=null?' · '+days+'d':''}</td><td style="font-size:11px">${esc(d.storage_note||'')}</td><td><span class="status-chip ${shipStatusChipCls(d.shipping_status||d.status)}">${esc(shipStatusLabel(shipStatusNorm(d.shipping_status||d.status||'')))}</span></td><td style="white-space:nowrap"><button type="button" class="ship-det-btn" onclick="editShipStorage(${i})">Edit</button> <button type="button" class="ship-det-btn ship-return-btn" onclick="returnShipFromStorage(${i})">Return to Shipping</button></td></tr>`;
+  }).join('')||'<tr><td colspan="11" style="text-align:center;padding:2rem;color:var(--gray-500)">Nothing in storage.</td></tr>';
+  return`<div class="section" id="ship-storage">
+    <div class="section-head"><div class="section-title" style="border-left:3px solid #0f766e;padding-left:8px">Storage · ${list.length} SO${list.length===1?'':'s'}</div>
+      <div style="display:flex;gap:7px;align-items:center"><span style="font-size:11px;color:var(--gray-500)">Not in the active schedule and not counted as overdue</span><button class="btn-add" id="ship-storage-bulk" onclick="openShipStorageBulk()">+ Move SOs to storage</button></div></div>
+    <div class="dept-table-wrap"><table class="dept-table"><thead><tr><th>Project</th><th>SO</th><th>Client</th><th>PM</th><th>Sales</th><th>Location</th><th>Country</th><th>In storage since</th><th>Note</th><th>Saved status</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+  </div>`;
+}
+// Read-only check that the new Shipping columns exist.
+let shipSchemaMissing=false;
+async function shipProbeSchema(){
+  try{const{error}=await sb.from('so_details').select(SHIP_WORKFLOW_COLS.join(',')).limit(1);
+    shipSchemaMissing=!!error&&/column|schema cache|PGRST204|42703/i.test((error.code||'')+' '+(error.message||''));}catch(e){shipSchemaMissing=false;}
 }
 
 // ── SHIPPING REPORT ─────────────────────────────────────────
@@ -3006,7 +3315,9 @@ function shippingReportRows(){
   const rows=[];
   const fields=d=>({hold_reason:d?.hold_reason||'',hold_note:d?.hold_note||'',hold_at:d?.hold_at||'',hold_previous_status:d?.hold_previous_status||'',
     customs_delay_reason:d?.customs_delay_reason||'',customs_delay_note:d?.customs_delay_note||'',shipping_type:d?.shipping_type||'',delivery_method:d?.delivery_method||'',
-    approver:d?.dedicated_approver_name||'',approval_date:d?.dedicated_approval_date||'',carrier:d?.carrier||'',tracking:d?.tracking_number||''});
+    approver:d?.dedicated_approver_name||'',approval_date:d?.dedicated_approval_date||'',carrier:d?.carrier||'',tracking:d?.tracking_number||'',
+    ticket:d?.ticket_number||'',ior_status:d?.ior_status||'',carrier_eta:d?.carrier_eta||'',
+    in_storage:!!d?.in_storage,storage_location:d?.storage_location||'',storage_country:d?.storage_country||'',storage_moved_at:d?.storage_moved_at||'',storage_note:d?.storage_note||''});
   projects.forEach(p=>{
     const pMs=milestones.filter(m=>m.project_id===p.id);
     const soList=getSOList(p);
@@ -3016,9 +3327,9 @@ function shippingReportRows(){
       const deliv=pMs.find(m=>m.key==='delivery'&&(!so||m.so_tag===so));
       const det=shipDetailRow(p.id,so);
       const status=shipStatusNorm(getShippingStatus(p,so));
-      if(p.status==='complete'&&!['On hold','Customs delay'].includes(status))return;
+      if(p.status==='complete'&&!['On hold','Customs delay'].includes(status)&&!det?.in_storage)return;
       if(!ship?.date&&!deliv?.date&&!det&&!p.shipping_status)return;
-      rows.push({project:p.name,so:so||p.so_number||'',client:p.client||'',pm:p.pm||'',sales:p.sales||'',pickup:ship?.date||'',delivery:deliv?.date||'',status,adhoc:false,...fields(det)});
+      rows.push({project:p.name,so:so||p.so_number||'',client:p.client||'',pm:p.pm||'',sales:p.sales||'',pickup:ship?.date||'',delivery:shipPlannedDelivery(p.id,so)||deliv?.date||'',status,adhoc:false,...fields(det)});
     });
   });
   (adHocRows.shipping||[]).forEach(r=>{
@@ -3027,15 +3338,20 @@ function shippingReportRows(){
   });
   return rows;
 }
-let shipRpt={open:false,status:'',hold:'',type:'',method:'',pm:'',sales:''};
-const SHIP_RPT_FILTERS=[['status','Status'],['hold','On hold reason'],['type','Shipping type'],['method','Delivery method'],['pm','PM'],['sales','Sales']];
-const shipRptVal=(r,k)=>({status:r.status,hold:r.status==='On hold'?(r.hold_reason||'(no reason)'):'',type:r.shipping_type||'(not set)',method:r.delivery_method||'(not set)',pm:r.pm||'(none)',sales:r.sales||'(none)'})[k];
+const SHIP_RPT_EMPTY={status:'',hold:'',type:'',method:'',ior:'',ticket:'',storage:'',pm:'',sales:''};
+let shipRpt={open:false,...SHIP_RPT_EMPTY};
+const SHIP_RPT_FILTERS=[['status','Status'],['hold','On hold reason'],['type','Shipping type'],['method','Delivery method'],['ior','IOR status'],['ticket','Ticket #'],['storage','Storage location'],['pm','PM'],['sales','Sales']];
+const shipRptVal=(r,k)=>({status:r.status,hold:r.status==='On hold'?(r.hold_reason||'(no reason)'):'',type:r.shipping_type||'(not set)',method:r.delivery_method||'(not set)',
+  ior:(r.shipping_type===SHIP_TYPE_AIR_IOR||r.ior_status)?(r.ior_status||'Not Started'):'',ticket:r.ticket?'Has Ticket #':'Ticket missing',
+  storage:r.in_storage?(r.storage_location+(r.storage_country&&r.storage_country!==r.storage_location?' ('+r.storage_country+')':'')):'Not in storage',pm:r.pm||'(none)',sales:r.sales||'(none)'})[k];
 function shippingReportFiltered(rows){return rows.filter(r=>SHIP_RPT_FILTERS.every(([k])=>!shipRpt[k]||shipRptVal(r,k)===shipRpt[k]));}
 function setShipRpt(k,v){shipRpt[k]=v;renderDeptView('shipping');}
 function renderShippingReport(){
   const all=shippingReportRows();
   const rows=shippingReportFiltered(all);
-  const tiles=SHIP_STATUS_OPTS.map(st=>{const n=rows.filter(r=>r.status===st).length;
+  const extraTiles=[['In storage',rows.filter(r=>r.in_storage).length,'storage'],['Ticket missing',rows.filter(r=>!r.ticket&&r.status!=='Delivered').length,'ticket']].map(([l,n,k])=>
+    `<button type="button" class="metric ship-rpt-tile" data-tile="${k}" onclick="setShipRpt('${k}',${k==='ticket'?`shipRpt.ticket==='Ticket missing'?'':'Ticket missing'`:`''`})" style="cursor:pointer;text-align:left;border:1px solid var(--gray-200)"><div class="metric-label">${l}</div><div class="metric-val${n&&k==='ticket'?' amber':''}">${n}</div></button>`).join('');
+  const tiles=extraTiles+SHIP_STATUS_OPTS.map(st=>{const n=rows.filter(r=>r.status===st&&!r.in_storage).length;
     return`<button type="button" class="metric" onclick="setShipRpt('status',shipRpt.status==='${st}'?'':'${st}')" style="cursor:pointer;text-align:left;border:${shipRpt.status===st?'2px solid var(--black)':'1px solid var(--gray-200)'}"><div class="metric-label">${shipStatusLabel(st)}</div><div class="metric-val${(st==='On hold'||st==='Customs delay')&&n?' red':''}">${n}</div></button>`;}).join('');
   // Each filter lists its values with counts over the other active filters.
   const selects=SHIP_RPT_FILTERS.map(([k,lbl])=>{
@@ -3045,30 +3361,34 @@ function renderShippingReport(){
     if(shipRpt[k]&&!keys.includes(shipRpt[k]))keys.push(shipRpt[k]);
     return`<label style="font-size:11px;color:var(--gray-500);display:flex;flex-direction:column;gap:3px">${lbl}<select onchange="setShipRpt('${k}',this.value)" style="font-family:var(--font);font-size:12px;padding:4px 8px;border:1px solid var(--gray-300);border-radius:var(--radius);background:var(--white)"><option value="">All</option>${keys.map(v=>`<option value="${esc(v)}"${shipRpt[k]===v?' selected':''}>${esc(k==='status'?shipStatusLabel(v):v)} (${counts[v]||0})</option>`).join('')}</select></label>`;
   }).join('');
-  const body=rows.slice(0,300).map(r=>`<tr><td style="font-weight:500">${esc(r.project)}${r.adhoc?' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:8px">Ad hoc</span>':''}</td><td style="font-family:var(--mono);font-size:11px">${esc(r.so)}</td><td>${esc(r.client)}</td><td>${esc(r.pm)}</td><td>${esc(r.sales)}</td><td class="date-cell">${fmt(r.pickup)}</td><td><span class="status-chip ${shipStatusChipCls(r.status)}">${shipStatusLabel(r.status)}</span></td><td>${esc(r.shipping_type)}</td><td>${esc(r.delivery_method)}</td><td>${r.status==='On hold'?esc(r.hold_reason+(r.hold_note?' — '+r.hold_note:'')):''}</td><td>${esc(r.customs_delay_reason+(r.customs_delay_note?' — '+r.customs_delay_note:''))}</td></tr>`).join('')||'<tr><td colspan="11" style="text-align:center;padding:1.5rem;color:var(--gray-500)">No shipments match.</td></tr>';
+  const body=rows.slice(0,300).map(r=>`<tr><td style="font-weight:500">${esc(r.project)}${r.adhoc?' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:8px">Ad hoc</span>':''}</td><td style="font-family:var(--mono);font-size:11px">${esc(r.so)}</td><td>${esc(r.client)}</td><td>${esc(r.pm)}</td><td>${esc(r.sales)}</td><td class="date-cell">${fmt(r.pickup)}</td><td><span class="status-chip ${shipStatusChipCls(r.status)}">${shipStatusLabel(r.status)}</span></td><td>${esc(r.shipping_type)}</td><td>${esc(r.delivery_method)}</td><td>${r.status==='On hold'?esc(r.hold_reason+(r.hold_note?' — '+r.hold_note:'')):''}</td><td>${esc(r.customs_delay_reason+(r.customs_delay_note?' — '+r.customs_delay_note:''))}</td><td>${r.ticket?esc(r.ticket):(r.status==='Delivered'?'':'<span style="color:var(--warning);font-weight:700">Missing</span>')}</td><td>${esc(shipRptVal(r,'ior'))}</td><td class="date-cell">${r.carrier_eta?fmt(r.carrier_eta)+(r.delivery&&r.delivery!==r.carrier_eta?' ('+(shipEtaDiffDays(r.delivery,r.carrier_eta)>0?'+':'')+shipEtaDiffDays(r.delivery,r.carrier_eta)+'d)':''):''}</td><td>${r.in_storage?esc(r.storage_location+', '+r.storage_country):''}</td></tr>`).join('')||'<tr><td colspan="15" style="text-align:center;padding:1.5rem;color:var(--gray-500)">No shipments match.</td></tr>';
   const anyF=SHIP_RPT_FILTERS.some(([k])=>shipRpt[k]);
   return`<div class="section" id="ship-report">
     <div class="section-head">
       <button type="button" onclick="shipRpt.open=!shipRpt.open;renderDeptView('shipping')" aria-expanded="${shipRpt.open}" style="background:none;border:none;padding:0;cursor:pointer;font-family:var(--font)"><span class="section-title" style="border-left:3px solid #059669;padding-left:8px">Shipping report ${shipRpt.open?'▾':'▸'}</span></button>
-      <div style="display:flex;gap:7px;align-items:center">${anyF?`<button type="button" class="btn-export" onclick="Object.assign(shipRpt,{status:'',hold:'',type:'',method:'',pm:'',sales:''});renderDeptView('shipping')">Clear filters</button>`:''}<button class="btn-export" onclick="exportShippingReport()">&#8675; Excel</button></div>
+      <div style="display:flex;gap:7px;align-items:center">${anyF?`<button type="button" class="btn-export" onclick="Object.assign(shipRpt,SHIP_RPT_EMPTY);renderDeptView('shipping')">Clear filters</button>`:''}<button class="btn-export" onclick="exportShippingReport()">&#8675; Excel</button></div>
     </div>
     ${shipRpt.open?`<div class="metrics-row" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr));padding:12px 16px 0">${tiles}</div>
     <div style="display:flex;flex-wrap:wrap;gap:10px;padding:12px 16px">${selects}</div>
-    <div class="dept-table-wrap"><table class="dept-table"><thead><tr><th>Project</th><th>SO</th><th>Client</th><th>PM</th><th>Sales</th><th>Pick up</th><th>Status</th><th>Type</th><th>Delivery method</th><th>Hold reason</th><th>Customs delay</th></tr></thead><tbody>${body}</tbody></table></div>
+    <div class="dept-table-wrap"><table class="dept-table"><thead><tr><th>Project</th><th>SO</th><th>Client</th><th>PM</th><th>Sales</th><th>Pick up</th><th>Status</th><th>Type</th><th>Delivery method</th><th>Hold reason</th><th>Customs delay</th><th>Ticket #</th><th>IOR</th><th>Carrier ETA</th><th>Storage</th></tr></thead><tbody>${body}</tbody></table></div>
     ${rows.length>300?`<div style="font-size:11px;color:var(--gray-500);padding:8px 16px">Showing 300 of ${rows.length} — export for the full list.</div>`:''}`:''}
   </div>`;
 }
-const SHIP_RPT_HEADERS=['Project','SO','Client','PM','Sales','Pick up','Delivery','Status','Shipping type','Delivery method','Dedicated approver','Approval date','On hold reason','On hold note','On hold since','Status before hold','Customs delay reason','Customs delay note','Carrier','Tracking / PRO','Ad hoc'];
+const SHIP_RPT_HEADERS=['Project','SO','Client','PM','Sales','Pick up','Delivery','Status','Shipping type','Delivery method','Dedicated approver','Approval date','On hold reason','On hold note','On hold since','Status before hold','Customs delay reason','Customs delay note','Carrier','Tracking / PRO','Ad hoc',
+  'Ticket #','Ticket missing','IOR status','Planned delivery','Carrier ETA','ETA vs plan (days)','In storage','Storage location','Storage country','In storage since','Storage note'];
 function shippingReportSheetRows(rows){
   return[SHIP_RPT_HEADERS,...rows.map(r=>[r.project,r.so,r.client,r.pm,r.sales,r.pickup,r.delivery,shipStatusLabel(r.status),r.shipping_type,r.delivery_method,r.approver,r.approval_date,
     r.status==='On hold'?r.hold_reason:'',r.status==='On hold'?r.hold_note:'',r.status==='On hold'&&r.hold_at?String(r.hold_at).slice(0,10):'',r.status==='On hold'?shipStatusLabel(shipStatusNorm(r.hold_previous_status||'')):'',
-    r.customs_delay_reason,r.customs_delay_note,r.carrier,r.tracking,r.adhoc?'Yes':''])];
+    r.customs_delay_reason,r.customs_delay_note,r.carrier,r.tracking,r.adhoc?'Yes':'',
+    r.ticket,r.ticket?'':'Yes',shipRptVal(r,'ior'),r.delivery,r.carrier_eta,r.carrier_eta&&r.delivery?shipEtaDiffDays(r.delivery,r.carrier_eta):'',
+    r.in_storage?'Yes':'',r.storage_location,r.storage_country,r.storage_moved_at,r.storage_note])];
 }
 function shippingReportSummaryRows(rows){
   const out=[['Breakdown','Value','Shipments']];
   const add=(lbl,f)=>{const c={};rows.forEach(r=>{const v=f(r);if(v)c[v]=(c[v]||0)+1;});Object.keys(c).sort().forEach(v=>out.push([lbl,v,c[v]]));};
   add('Status',r=>shipStatusLabel(r.status));add('On hold reason',r=>shipRptVal(r,'hold'));add('Shipping type',r=>shipRptVal(r,'type'));
-  add('Delivery method',r=>shipRptVal(r,'method'));add('PM',r=>shipRptVal(r,'pm'));add('Sales',r=>shipRptVal(r,'sales'));
+  add('Delivery method',r=>shipRptVal(r,'method'));add('IOR status',r=>shipRptVal(r,'ior'));add('Ticket #',r=>shipRptVal(r,'ticket'));add('Storage location',r=>shipRptVal(r,'storage'));
+  add('PM',r=>shipRptVal(r,'pm'));add('Sales',r=>shipRptVal(r,'sales'));
   return out;
 }
 function exportShippingReport(){
@@ -3084,8 +3404,8 @@ function exportShippingReport(){
 function adHocShipStatusDropdown(adHocId,current){
   const s=current||'Schedule';
   const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(adHocId));
-  return`<select class="status-chip ${shipStatusChipCls(s)}" data-cur="${esc(s)}" onchange="shipAdHocStatusChangeFromUI('${adHocId}',this)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s,r?.hold_previous_status)}</select>${shipRowMetaHtml(r,s,r?.project_id?projects.find(p=>p.id===r.project_id):null)}
-    <button type="button" class="ship-det-btn" onclick="openShipDetailsAdHoc('${adHocId}')">Details</button>`;
+  return`<select class="status-chip ${shipStatusChipCls(s)}" data-cur="${esc(s)}" onchange="shipAdHocStatusChangeFromUI('${adHocId}',this)" style="border:none;cursor:pointer;font-family:var(--font);font-size:10px;font-weight:600;padding:2px 8px;border-radius:10px;appearance:auto">${shipStatusOptions(s,r?.hold_previous_status)}</select>${shipRowMetaHtml(r,s,r?.project_id?projects.find(p=>p.id===r.project_id):null,{planned:r?.delivery_date||r?.deliveryDate||null,created:r?.created_at})}
+    <button type="button" class="ship-det-btn" onclick="openShipDetailsAdHoc('${adHocId}')">Details</button><button type="button" class="ship-det-btn ship-store-btn" onclick="openShipStorageAdHoc('${adHocId}')">Storage</button>`;
 }
 // Saves a project shipment's status (plus any hold / customs fields) and
 // returns {ok:true} or {error, partial?}. Every Supabase result is checked and
@@ -3133,7 +3453,11 @@ async function saveShippingStatus(projId,soTag,status,extra){
 }
 // Shows a failed status save. A partial save (SO row saved, project row not,
 // and the undo failed) is shown in a blocking alert, never only as a toast.
-function shipReportSaveError(res,prefix){
+// Save problems stay on the Shipping tab until dismissed (and are toasted).
+let shipSaveErrorMsg='';
+function shipSetSaveError(msg){shipSaveErrorMsg=msg;showToast(msg,8000);if(typeof currentTab!=='undefined'&&currentTab==='shipping'&&typeof renderDeptView==='function')renderDeptView('shipping');}
+function shipDismissSaveError(){shipSaveErrorMsg='';renderDeptView('shipping');}
+function shipReportSaveError(res,prefix,ctx){
   const msg=res?.error?.message||'unknown error';
   if(res?.partial){
     const t=`Shipping status only partly saved.\n\nSO ${res.partial.so} is now "${shipStatusLabel(shipStatusNorm(res.partial.soStatus))}" but the project record still says "${shipStatusLabel(shipStatusNorm(res.partial.projectStatus))}".\n\nProject save error: ${msg}\nUndo error: ${res.partial.undoError?.message||res.partial.undoError}\n\nReload Ops Hub and set the status again.`;
@@ -3141,7 +3465,8 @@ function shipReportSaveError(res,prefix){
     alert(t);
     return;
   }
-  showToast('⚠ '+(prefix||'Status not saved')+': '+msg);
+  if(ctx&&ctx.label)shipSetSaveError('⚠ '+ctx.label+' was not changed — it is still '+ctx.prev+'. '+(prefix&&prefix!=='Status not saved'?prefix+'. ':'')+'The save failed: '+shipFriendlyError(res?.error));
+  else shipSetSaveError('⚠ '+(prefix||'Status not saved')+': '+shipFriendlyError(res?.error));
 }
 async function saveAdHocShippingStatus(adHocId,status){
   const{error}=await sb.from('adhoc_schedule').update({status}).eq('id',adHocId);
@@ -3557,6 +3882,9 @@ async function loadAll(){
   checkinStatus={};(ci.data||[]).forEach(c=>{checkinStatus[c.milestone_id]=c;});
   milestoneDone={};(md.data||[]).forEach(d=>{milestoneDone[d.milestone_id]=d;});
   soDetails=sod.data||[];
+  await shipProbeSchema();
+  {const host=document.getElementById('notif-host');if(host&&!document.getElementById('notif-bell'))host.innerHTML=notifBellHtml();}
+  notifLoad();
   extensionRequests=ext.data||[];
   milestoneHistory={};
   (mh.data||[]).forEach(h=>{
@@ -8139,11 +8467,11 @@ function renderDeptView(dept){
     const soList=getSOList(p);
     const pMs=milestones.filter(m=>m.project_id===p.id);
     const hasSoTags=isProjectFullySplit(pMs);
-    // If single SO or no SO tags — one row as normal
-    if(soList.length<=1||!hasSoTags) return[makeRow(p)];
+    // If single SO or no SO tags — one row as normal (none while it is in Storage)
+    if(soList.length<=1||!hasSoTags) return dept==='shipping'&&shipInStorage(p.id,null)?[]:[makeRow(p)];
     // Multi-SO with tags — one row per SO, each using that SO's milestone dates
     // (a project shown only for a held shipment shows just its held SOs)
-    return(heldOnly.has(p.id)?soList.filter(so=>shipIsHeld(getShippingStatus(p,so))):soList).map(so=>{
+    return(heldOnly.has(p.id)?soList.filter(so=>shipIsHeld(getShippingStatus(p,so))):soList).filter(so=>!(dept==='shipping'&&shipInStorage(p.id,so))).map(so=>{
       // Create a proxy object that returns this SO's milestone dates
       const soMs=pMs.filter(m=>m.so_tag===so);
       const getMsDateForSO=(pid,key)=>soMs.find(m=>m.key===key)?.date||null;
@@ -8174,6 +8502,7 @@ function renderDeptView(dept){
   const adHocDoneStatus=dept==='shipping'?'Delivered':'Complete';
   const adHoc=hasFilter?(adHocRows[dept]||[]).filter(r=>{
     if(pmFilter&&r.pm!==pmFilter)return false;
+    if(dept==='shipping'&&r.in_storage)return false; // Storage tab
     if(hideCompleted[dept]&&r.status===adHocDoneStatus)return false;
     if(f){
       const rd=dept==='shipping'?r.shipDate:r.installDate;
@@ -8237,7 +8566,13 @@ function renderDeptView(dept){
     }
   }
 
-  el.innerHTML=ganttHtml+coiAlertWidget+(dept==='shipping'?renderShippingReport():'')+
+  const shipTabs=dept==='shipping'?(()=>{const n=shipStoredRows().length;const b=(t,l)=>`<button type="button" id="ship-tab-${t}" onclick="setShipTab('${t}')" aria-pressed="${shipTab===t}" style="font-family:var(--font);font-size:12px;font-weight:600;padding:6px 14px;border:none;cursor:pointer;background:${shipTab===t?'var(--black)':'transparent'};color:${shipTab===t?'white':'var(--gray-700)'}">${l}</button>`;
+    return(shipSchemaMissing?'<div id="ship-schema-banner" role="status" style="margin:12px 16px 0;padding:10px 14px;border-radius:var(--radius);background:var(--warning-bg);color:var(--warning);font-size:12px;font-weight:600">⚠ Database update needed: On hold, Customs delay, Storage, Ticket #, Carrier ETA, IOR and shipment-detail fields can\'t be saved until 2026-12-shipping-workflow.sql is applied. Plain status changes still save.</div>':'')
+      +(shipSaveErrorMsg?`<div id="ship-save-error" role="alert" style="display:flex;gap:10px;align-items:center;margin:12px 16px 0;padding:10px 14px;border-radius:var(--radius);background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-size:12px;font-weight:600"><span>${esc(shipSaveErrorMsg)}</span><button type="button" onclick="shipDismissSaveError()" style="margin-left:auto;font-family:var(--font);font-size:11px;font-weight:600;border:1px solid #fca5a5;background:white;color:#991b1b;border-radius:6px;padding:3px 9px;cursor:pointer">Dismiss</button></div>`:'')
+      +(shipTicketCutoff()?'':'<div id="ship-ticket-rule-off" style="margin:8px 16px 0;font-size:11.5px;color:var(--gray-500)">ℹ Ticket # rule is off — the rollout date hasn\'t been set (Settings → Shipping — Ticket # required from). Missing Ticket #s are still flagged.</div>')
+      +`<div role="group" aria-label="Shipping tabs" style="display:inline-flex;margin:12px 16px 0;border:1px solid var(--gray-300);border-radius:20px;overflow:hidden">${b('active','Active shipments')}${b('storage','Storage'+(n?' ('+n+')':''))}</div>`;})():'';
+  if(dept==='shipping'&&shipTab==='storage'){el.innerHTML=shipTabs+renderShipStorageTab()+renderShippingReport();return;}
+  el.innerHTML=ganttHtml+coiAlertWidget+shipTabs+(dept==='shipping'?renderShippingReport():'')+
     '<div class="section">'+
     '<div class="section-head">'+
     '<div class="section-title" style="border-left:3px solid '+c.color+';padding-left:8px">'+c.title+'</div>'+
@@ -19720,6 +20055,7 @@ function renderSettings(){
         ${optionListSection('authentication_type_options')}
         ${optionListSection('workflow_type_options')}
         ${tvScrollSpeedSection()}
+        ${shipTicketCutoffSection()}
         ${configMigrationSection()}
       </div>
     </div>
@@ -20575,6 +20911,31 @@ async function saveTVScrollSpeed(val){
   await sb.from('app_settings').upsert({key:'tv_scroll_speed',value:val,updated_by:currentUserName,updated_at:new Date().toISOString()},{onConflict:'key'});
   showToast('TV scroll speed saved ✓');
   if(mcOpen)mcApplyTickerSpeed();
+}
+// Shipping → Ticket # rule. One app_settings row, read by Ops Hub and Check-in.
+function shipTicketCutoffSection(){
+  const cur=shipTicketCutoff();
+  return`<div id="ship-ticket-setting" style="padding-top:1.25rem;border-top:1px solid var(--gray-100);margin-top:1.25rem">
+    <div style="font-size:14px;font-weight:600;margin-bottom:4px">Shipping — Ticket # required from</div>
+    <div style="font-size:11px;color:var(--gray-500);margin-bottom:10px;line-height:1.5">Shipments on projects created on or after this date can't move past <b>Schedule</b> without a Ticket #. Older shipments are never blocked (they can be updated gradually). Missing Ticket #s are flagged on every SO either way. <b>Confirm the rollout date before setting this.</b> Used by Ops Hub and Daily Check-in (setting <code>${SHIP_TICKET_CUTOFF_SETTING}</code>).</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="date" id="ship-ticket-cutoff" value="${cur||''}" style="font-family:var(--font);font-size:13px;padding:7px 10px;border:1px solid var(--gray-300);border-radius:var(--radius)">
+      <button type="button" class="btn btn-primary" onclick="saveShipTicketCutoff(document.getElementById('ship-ticket-cutoff').value)">Save</button>
+      <button type="button" class="btn" onclick="saveShipTicketCutoff('')">Turn rule off</button>
+      <span id="ship-ticket-cutoff-state" style="font-size:12px;font-weight:600;color:${cur?'var(--green,#166534)':'var(--warning)'}">${cur?'Rule on from '+fmt(cur):'Rule off — rollout date not set'}</span>
+    </div>
+  </div>`;
+}
+async function saveShipTicketCutoff(val){
+  const v=String(val||'').trim();
+  if(v&&!/^\d{4}-\d{2}-\d{2}$/.test(v)){showToast('⚠ Enter a date');return false;}
+  const{error}=await sb.from('app_settings').upsert({key:SHIP_TICKET_CUTOFF_SETTING,value:v||null,updated_by:currentUserName,updated_at:new Date().toISOString()},{onConflict:'key'});
+  if(error){showToast('⚠ Ticket # rule not saved: '+(error.message||error),8000);return false;}
+  appSettings[SHIP_TICKET_CUTOFF_SETTING]=v||null;
+  logActivity('setting changed','settings','Shipping — Ticket # required from',null,'',v||'(off)');
+  showToast(v?'Ticket # rule on from '+fmt(v)+' ✓':'Ticket # rule turned off ✓');
+  if(currentTab==='settings')renderSettings();
+  return true;
 }
 function tvScrollSpeedSection(){
   const cur=getTVScrollSpeed();
