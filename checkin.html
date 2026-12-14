@@ -1917,8 +1917,8 @@ async function loadCheckinData(){
     window._sections[s.project_id][s.section_key]=s.content;
   });
   extensionRequests=ext.data||[];
-  checkins={};
-  (ci.data||[]).forEach(c=>{checkins[c.milestone_id]=c;});
+  checkins={};window._checkinRowCount={};
+  (ci.data||[]).forEach(c=>{checkins[c.milestone_id]=c;window._checkinRowCount[c.milestone_id]=(window._checkinRowCount[c.milestone_id]||0)+1;});
   // Also index by adhoc id for ad hoc stoplights
   // Ad hoc items save under string keys (e.g. 'adhoc-ship-123') directly in
   // milestone_id (a text column, verified against schema) — so the normal
@@ -2916,10 +2916,25 @@ function ciMsInScope(x,m,proj){
   if(x.project_id!==m.project_id)return false;
   const soTag=m.so_tag||null;
   if(ciIsMultiSO(proj))return soTag?x.so_tag===soTag:false;
-  return soTag?(x.so_tag===soTag||!x.so_tag):true;
+  if(soTag)return x.so_tag===soTag||!x.so_tag;
+  const own=ciSOList(proj)[0]||null;
+  return !x.so_tag||(!!own&&x.so_tag===own);
 }
-// Ops Hub's single completed state for a project (projectIsComplete()).
-function ciProjectComplete(proj){return String(proj?.status||'').trim().toLowerCase()==='complete';}
+// Ops Hub's single completed state for a project — EXACTLY its
+// projectIsComplete(): status === 'complete'. (Stage fields such as the
+// Software status are never read here.) A near-miss value such as 'Complete'
+// is open in Ops Hub, so it is open here too, and is reported as a conflict.
+function ciProjectComplete(proj){return !!proj&&proj.status==='complete';}
+// A delivery milestone that closes its shipment: N/A or Ops Hub "Mark done",
+// or a daily check-in tick (On track + ✓) once the delivery date has passed.
+// A tick on a delivery dated today or later is "on track", not delivered —
+// "All clear" ticks every item of the week.
+function ciDeliveryConfirmed(ms){
+  if(!ms)return false;
+  if(ms.not_applicable||window._milestoneDone?.[ms.id])return true;
+  const ci=checkins[ms.id];
+  return !!(ci?.checked&&ci?.stoplight==='green'&&ms.date&&daysDiff(ms.date)<0);
+}
 // Which status a row shows, and the field that decided it. Order matters:
 // confirmed completion (the project closed in the Ops Hub, or this SO's
 // delivery marked done) beats any saved shipping_status, because the Ops Hub
@@ -2939,23 +2954,34 @@ function ciShipStatusInfo(m){
   for(const [v,src] of [[det?.shipping_status,'so_details.shipping_status ('+(det?.so_tag||'')+')'],[projOwn,'projects.shipping_status']]){
     if(v&&['On hold','Customs delay'].includes(shipBoardStatus(v)))return{status:v,source:src};
   }
-  if(ciProjectComplete(proj))return{status:'Delivered',source:'projects.status = complete'};
-  const delivDone=milestones.filter(x=>x.key==='delivery'&&ciMsInScope(x,m,proj)).find(ciMsDone);
-  if(delivDone)return{status:'Delivered',source:'delivery milestone done ('+delivDone.id+')'};
-  if(soTag){const soDet=(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===soTag);if(soDet?.shipping_status)return{status:soDet.shipping_status,source:'so_details.shipping_status ('+soTag+')'};}
+  // ── Locked closures: only Ops Hub's own explicit completion.
+  if(ciProjectComplete(proj))return{status:'Delivered',source:'projects.status = complete',locked:'project'};
+  const delivMs=milestones.filter(x=>x.key==='delivery'&&ciMsInScope(x,m,proj));
+  const delivDone=delivMs.find(ciDeliveryConfirmed);
+  if(delivDone)return{status:'Delivered',source:'delivery milestone done ('+delivDone.id+(window._milestoneDone?.[delivDone.id]?', Mark done':delivDone.not_applicable?', N/A':', checked in after its date')+')',locked:'delivery'};
+  // ── Still open in Ops Hub (project not complete, this SO's delivery not
+  // done). Signals that disagree with that are reported, never used to lock.
+  const conflicts=[];
+  const ps=proj?.status;
+  if(ps&&ps!=='complete'&&String(ps).trim().toLowerCase()==='complete')conflicts.push('projects.status is "'+ps+'" — Ops Hub only treats exactly "complete" as complete, so the project is open');
+  const early=delivMs.find(x=>{const ci=checkins[x.id];return ci?.checked&&ci?.stoplight==='green';});
+  if(early)conflicts.push('Delivery ('+fmt(early.date)+') is ticked in the daily check-in but is not marked done — not counted as delivered');
+  const out=(status,source)=>({status,source,conflicts});
+  if(soTag){const soDet=(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===soTag);if(soDet?.shipping_status)return out(soDet.shipping_status,'so_details.shipping_status ('+soTag+')');}
   // projects.shipping_status is a single project-wide value: used only on a
   // single-SO project, and only for that SO (a row tagged with another SO —
   // a later shipment not yet in so_number — must not inherit it).
   const projSOs=ciSOList(proj);
   const projLevelIsThisSO=!soTag||!projSOs.length||projSOs[0]===soTag;
-  if(proj?.shipping_status&&!ciIsMultiSO(proj)&&projLevelIsThisSO)return{status:proj.shipping_status,source:'projects.shipping_status'};
-  // Project-level Delivered closes every SO that has no status of its own.
-  if(ciProjectClosed(proj))return{status:'Delivered',source:'projects.shipping_status = Delivered (no SO status)'};
+  if(proj?.shipping_status&&!ciIsMultiSO(proj)&&projLevelIsThisSO)return out(proj.shipping_status,'projects.shipping_status');
+  // A project-wide Delivered on a multi-SO project does not close an SO whose
+  // own delivery isn't done: only that SO's own status can.
+  if(ciProjectClosed(proj))conflicts.push('projects.shipping_status is "'+proj.shipping_status+'" for the whole project, but this SO has no Delivered status of its own and its delivery is not done');
   // Auto-compute from this SO's milestones.
   const shipMs=milestones.find(x=>x.key==='shipping'&&ciMsInScope(x,m,proj));
-  if(shipMs&&ciMsDone(shipMs))return{status:'Shipped',source:'pick-up milestone done ('+shipMs.id+')'};
-  if(shipMs&&shipMs.date)return{status:'Scheduled',source:'pick-up milestone scheduled ('+shipMs.id+')'};
-  return{status:'Pending',source:'no status or milestone'};
+  if(shipMs&&ciMsDone(shipMs))return out('Shipped','pick-up milestone done ('+shipMs.id+')');
+  if(shipMs&&shipMs.date)return out('Scheduled','pick-up milestone scheduled ('+shipMs.id+')');
+  return out('Pending','no status or milestone');
 }
 // Read-only diagnostic for real data: open Check-in signed in as Shipping and
 // run ciTraceShipment('S17488') (an SO, project name or client) in the
@@ -2972,9 +2998,10 @@ function ciTraceShipment(q){
     const info=ciShipStatusInfo(m);const shown=shipBoardStatus(getCheckinShippingStatus(m));
     return{milestone:m.id,key:m.key,date:m.date,so_tag:m.so_tag||'(none)',project:p.name,'projects.status':p.status||'',
       'projects.so_number':p.so_number||'','projects.shipping_status':p.shipping_status||'','so_details.shipping_status':sd?.shipping_status||'',
-      'milestone_done':!!window._milestoneDone?.[m.id],'not_applicable':!!m.not_applicable,'check-in':(checkins[m.id]?.stoplight||'')+(checkins[m.id]?.checked?'+checked':''),
+      'milestone_done':!!window._milestoneDone?.[m.id],'not_applicable':!!m.not_applicable,'check-in':(checkins[m.id]?.stoplight||'')+(checkins[m.id]?.checked?'+checked':'')+((window._checkinRowCount?.[m.id]||0)>1?' ('+window._checkinRowCount[m.id]+' rows — duplicates)':''),
       'so_details.hold_reason':sd?.hold_reason||'','in_storage':!!sd?.in_storage,'ticket_number':sd?.ticket_number||'',
-      saved:info.status,decidedBy:info.source,shown:shipStatusLabel(shown),overdue:shown!=='Delivered'&&!!m.date&&daysDiff(m.date)<0&&!isCheckinResolved(m)};
+      'delivery confirmed (closes)':m.key==='delivery'?ciDeliveryConfirmed(m):'',
+      saved:info.status,decidedBy:info.source,locked:info.locked||'',conflicts:(info.conflicts||[]).join(' | '),shown:shipStatusLabel(shown),overdue:shown!=='Delivered'&&!!m.date&&daysDiff(m.date)<0&&!isCheckinResolved(m)};
   });
   console.table(rows);return rows;
 }
@@ -3024,9 +3051,9 @@ async function saveCheckinShipStatus(m,status){
   const target=ciShipTarget(m);
   if(target.kind==='none'){ciShipAlert(target.msg);return false;}
   if(!m._adhoc&&shipBoardStatus(status)!=='Delivered'){
-    const src=ciShipStatusInfo(m).source;
-    if(src.startsWith('projects.status')){ciShipAlert('⚠ Closed because the project is complete in Ops Hub — reopen the project there first');return false;}
-    if(src.startsWith('delivery milestone')){ciShipAlert('⚠ Closed because delivery is marked done in Ops Hub — undo that first');return false;}
+    const inf=ciShipStatusInfo(m);
+    if(inf.locked==='project'){ciShipAlert('⚠ '+ciShipLabel(m)+' is Closed because the project is complete in Ops Hub (projects.status = complete) — reopen the project there first');return false;}
+    if(inf.locked==='delivery'){ciShipAlert('⚠ '+ciShipLabel(m)+' is Closed because its '+inf.source+' — undo that in Ops Hub first');return false;}
   }
   const prep=await ciPrepareShipChange(m,status,target);
   if(!prep)return false;
@@ -3191,6 +3218,11 @@ function ciShipMetaHtml(m,status){
   const line=(t,c)=>`<div style="font-size:10.5px;margin-top:3px;${c||'color:var(--gray-500)'}">${t}</div>`;
   const tm=[det.shipping_type,det.delivery_method?SHIP_DELIVERY_METHOD_LABEL[det.delivery_method]||det.delivery_method:''].filter(Boolean).join(' · ');
   if(sales)bits.push(line('Sales: <b>'+procEsc(sales)+'</b>'));
+  if(!m._adhoc){
+    const inf=ciShipStatusInfo(m);
+    if(status==='Delivered')bits.push(`<div class="ship-closed-why" style="font-size:10px;margin-top:3px;color:#166534">Closed — ${procEsc(inf.source)}${inf.locked?' · locked (change it in Ops Hub)':' · you can change it here'}</div>`);
+    (inf.conflicts||[]).forEach(c=>bits.push(`<div class="ship-conflict" style="font-size:10px;margin-top:3px;color:#a16207;font-weight:600">⚠ ${procEsc(c)}</div>`));
+  }
   // Ticket # (separate from the ticket URL). Missing is flagged on open shipments.
   if(String(det.ticket_number||'').trim())bits.push(line('🎫 Ticket #'+procEsc(det.ticket_number),'color:#374151;font-weight:600'));
   else if(status!=='Delivered')bits.push(`<div class="ship-ticket-missing" style="margin-top:4px"><span style="font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;background:${ciTicketRequired(m)?'#fee2e2':'#fef3c7'};color:${ciTicketRequired(m)?'#991b1b':'#92400e'}">🎫 Ticket missing${ciTicketRequired(m)?' · required past Schedule':''}</span></div>`);
