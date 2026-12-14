@@ -2706,11 +2706,36 @@ function closeModal(){document.getElementById('modal-root').innerHTML='';}
 
 // ── SHIPPING STATUS ────────────────────────────────────────
 // Auto-computes from milestone state; stored override takes priority when saved manually
+// Whether a pick-up / delivery milestone CONFIRMS a shipment stage — the
+// same rule as Check-in (ciShipMsConfirmed): N/A or "Mark done" confirm it; a
+// daily check-in tick (On track + ✓) confirms it once the milestone's
+// scheduled date is today or earlier (ticked on the day = confirmed that day).
+// A tick on a FUTURE pick-up or delivery means "on track", not "picked up" /
+// "delivered" ("All clear" ticks the whole week), so it never moves a
+// shipment into transit or closes it early.
+// isMilestoneDone (project progress, overdue, the milestone cards) is unchanged.
+function shipMsConfirmed(m){
+  if(!m)return false;
+  if(m.not_applicable)return true;
+  if(milestoneDone[m.id])return true;
+  const ci=checkinStatus[m.id];
+  return!!(ci?.checked&&ci?.stoplight==='green'&&m.date&&daysDiff(m.date)<=0);
+}
+// The row's own pick-up / delivery milestones (same scope as Check-in's
+// ciMsInScope): a tagged row reads its SO's milestones; a row with no SO
+// reads the project's untagged milestones (or ones tagged with the project's
+// only SO) on a single-SO project, and none on a multi-SO project — never a
+// sibling SO's.
+function shipScopedMs(projId,soTag,key){
+  const proj=projects.find(p=>p.id===projId);
+  const list=proj?getSOList(proj):[];
+  return milestones.filter(m=>m.project_id===projId&&m.key===key&&(soTag?m.so_tag===soTag:(list.length<=1&&(!m.so_tag||m.so_tag===list[0]))));
+}
 function getShippingStatusAuto(projId,soTag){
-  const shipMs=milestones.find(m=>m.project_id===projId&&m.key==='shipping'&&(soTag?m.so_tag===soTag:true));
-  const delivMs=milestones.find(m=>m.project_id===projId&&m.key==='delivery'&&(soTag?m.so_tag===soTag:true));
-  if(delivMs&&isMilestoneDone(delivMs))return'Delivered';
-  if(shipMs&&isMilestoneDone(shipMs))return'In transit';
+  const shipMs=shipScopedMs(projId,soTag,'shipping');
+  const delivMs=shipScopedMs(projId,soTag,'delivery');
+  if(delivMs.some(shipMsConfirmed))return'Delivered';
+  if(shipMs.some(shipMsConfirmed))return'In transit';
   return'Schedule';
 }
 // Called when a pick-up or delivery milestone is ticked/unticked. The milestone
@@ -2739,11 +2764,11 @@ function shipPickupMs(proj,soTag){
   return milestones.filter(m=>m.project_id===proj.id&&m.key==='shipping'&&(soTag?m.so_tag===soTag:!multi))
     .sort((a,z)=>(a.date||'9999').localeCompare(z.date||'9999'))[0]||null;
 }
-// Pick-up not confirmed: not done by the usual rules (Mark done, N/A, green +
-// checked — isMilestoneDone) and dated today or later, or not dated.
+// Pick-up not confirmed (shipMsConfirmed: Mark done, N/A, or a check-in tick
+// on or after its date) and dated today or later, or not dated.
 function shipPickupPending(proj,soTag){
   const pm=shipPickupMs(proj,soTag);
-  return !!pm&&!isMilestoneDone(pm)&&(!pm.date||daysDiff(pm.date)>=0);
+  return !!pm&&!shipMsConfirmed(pm)&&(!pm.date||daysDiff(pm.date)>=0);
 }
 // Display status. A saved in-motion status (Picked up … Scheduled for
 // delivery, or legacy Shipped) only counts once pick-up is confirmed; until
@@ -2880,7 +2905,7 @@ function shipPlannedDelivery(projId,soTag){
 }
 function shipInStorage(projId,soTag){return!!shipDetailRow(projId,soTag)?.in_storage;}
 // ── IN-APP NOTIFICATIONS ─────────────────────────────────────
-// Table: app_notifications (created by 2026-12-shipping-workflow.sql). One row
+// Table: app_notifications — NOT created by the migration; see the switch below. One row
 // per recipient. Neither app has email/Teams/push, so this is the delivery
 // path: each person sees their notifications under the 🔔 in Ops Hub and in
 // Daily Check-in. People are matched by the name they sign in with
@@ -2888,6 +2913,15 @@ function shipInStorage(projId,soTag){return!!shipDetailRow(projId,soTag)?.in_sto
 // the project-team member(s) with the role "Logistics Lead".
 // The same code is in Ops Hub and Check-in — keep them identical.
 const NOTIFY_KIND_ETA='carrier_eta_change';
+// TURNED OFF (Dec 14). Both apps reach Supabase with the shared public (anon)
+// key and identify people only by the name typed at sign-in, so the database
+// cannot tell who is reading: any notifications table these apps could read
+// would be readable by anyone holding that key. Until there is verified
+// per-person sign-in (e.g. Supabase Auth) or a server-side sender, nothing is
+// written to or read from app_notifications, the 🔔 is hidden, and saving a
+// Carrier ETA that differs from the plan tells the person saving it to let
+// the PM, Sales person and Logistics Lead know directly.
+const SHIP_NOTIFICATIONS_ENABLED=false;
 let notifRows=[],notifUnavailable=false,notifOpen=false;
 function notifKey(n){return String(n||'').trim().replace(/\s+/g,' ').toLowerCase();}
 function notifEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -2928,6 +2962,7 @@ function shipEtaNotificationRows(c){
 // Delivery date. Returns {needed, sent, recipients, error, note}.
 async function shipSendEtaNotifications(c){
   if(!shipEtaNeedsNotice(c.planned,c.oldEta,c.newEta))return{needed:false,sent:0,recipients:[]};
+  if(!SHIP_NOTIFICATIONS_ENABLED)return{needed:true,sent:0,recipients:[],disabled:true};
   const leads=await shipLogisticsLeads(c.projectId);
   const recipients=shipEtaRecipients(c.pm,c.sales,leads.names,c.changedBy);
   if(!recipients.length)return{needed:true,sent:0,recipients:[],note:'there is no PM, Sales person or Logistics Lead (other than you) on this shipment'};
@@ -2941,18 +2976,21 @@ async function shipSendEtaNotifications(c){
 function shipEtaResultText(res){
   const who=r=>r.name+' ('+r.roles.join(', ')+')';
   if(!res||!res.needed)return'';
+  if(res.disabled)return'Carrier ETA saved. It differs from the planned delivery date — automatic notifications are turned off, so let the PM, Sales person and Logistics Lead know directly.';
   if(res.error)return'Carrier ETA saved, but NO notification was sent: '+(typeof shipFriendlyError==='function'?shipFriendlyError(res.error):(typeof ciShipFriendlyError==='function'?ciShipFriendlyError(res.error):res.error.message))+' — the app_notifications table comes from 2026-12-shipping-workflow.sql.';
   if(!res.sent)return'Carrier ETA saved — nobody was notified because '+res.note+'.';
   return'Carrier ETA saved — notified '+res.recipients.map(who).join(', ')+(res.leadsError?' (Logistics Lead could not be looked up)':'')+'.';
 }
 // Inbox (🔔) for the signed-in person.
 function notifBellHtml(){
+  if(!SHIP_NOTIFICATIONS_ENABLED)return'';
   return`<span id="notif-wrap" style="position:relative;display:inline-flex;align-items:center">
     <button type="button" id="notif-bell" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" onclick="notifToggle()" style="position:relative;font-size:15px;line-height:1;padding:5px 8px;border-radius:20px;border:1px solid #333;background:transparent;color:inherit;cursor:pointer">🔔<span id="notif-count" style="display:none;position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#dc2626;color:white;font-size:10px;font-weight:700;line-height:16px;text-align:center"></span></button>
     <div id="notif-panel" role="dialog" aria-label="Notifications" hidden style="position:absolute;top:calc(100% + 8px);right:0;width:min(360px,90vw);max-height:440px;overflow-y:auto;background:white;color:#111;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);z-index:1000;text-align:left"></div>
   </span>`;
 }
 async function notifLoad(){
+  if(!SHIP_NOTIFICATIONS_ENABLED){notifRows=[];return;}
   const k=notifKey(currentUserName);
   if(!k){notifRows=[];notifRender();return;}
   try{
@@ -2982,6 +3020,7 @@ function notifRender(){
 }
 function notifToggle(){notifOpen=!notifOpen;notifRender();}
 async function notifMarkRead(id){
+  if(!SHIP_NOTIFICATIONS_ENABLED)return;
   const r=notifRows.find(x=>String(x.id)===String(id));if(!r)return;
   const now=new Date().toISOString();
   const{error}=await sb.from('app_notifications').update({read_at:now}).eq('id',r.id);
@@ -2989,6 +3028,7 @@ async function notifMarkRead(id){
   r.read_at=now;notifRender();
 }
 async function notifMarkAllRead(){
+  if(!SHIP_NOTIFICATIONS_ENABLED)return;
   const k=notifKey(currentUserName);if(!k)return;
   const now=new Date().toISOString();
   const{error}=await sb.from('app_notifications').update({read_at:now}).eq('recipient_key',k).is('read_at',null);
@@ -2998,11 +3038,48 @@ async function notifMarkAllRead(){
 
 // Writes per-SO fields. Returns the error, or null once saved; local data is
 // changed only after the write succeeds. insertDefaults apply to a new row only.
+// Every shipping write must change exactly the intended row. Supabase
+// returns NO error when a security rule (RLS) blocks an UPDATE — it simply
+// changes 0 rows — so each update asks for the row back and checks it.
+const SHIP_VERIFY_KEYS=['shipping_status','status','in_storage','ticket_number','carrier_eta'];
+async function shipVerifiedUpdate(table,id,fields){
+  const{data,error}=await sb.from(table).update(fields).eq('id',id).select('*');
+  if(error)return{error};
+  const row=Array.isArray(data)?data[0]:data;
+  if(!row)return{error:{code:'NO_ROWS',message:'the database did not save the change — 0 rows were updated in '+table+'. This usually means a permission / row-level-security rule blocked it, or the row no longer exists'}};
+  for(const k of SHIP_VERIFY_KEYS){
+    if(!(k in fields))continue;
+    const want=fields[k]==null?null:String(fields[k]),got=row[k]==null?null:String(row[k]);
+    if(want!==got)return{error:{code:'MISMATCH',message:'the database kept '+k+' = "'+(got??'empty')+'" instead of "'+(want??'empty')+'" (another rule or trigger changed it)'}};
+  }
+  return{row};
+}
+// Rows the database confirmed; re-applied after a reload that started before
+// the save finished (it may have read the old value).
+let shipConfirmedWrites=[];
+function shipApplyConfirmed(table,row,record){
+  if(!row)return;
+  const arr=table==='so_details'?soDetails:table==='adhoc_schedule'?(adHocRows.shipping||[]):table==='projects'?projects:null;
+  if(!arr)return;
+  const i=arr.findIndex(x=>String(x.id)===String(row.id));
+  if(i>=0)Object.assign(arr[i],row);else if(table==='so_details')arr.push({...row});
+  if(record!==false)shipConfirmedWrites.push({table,row:{...row},at:Date.now()});
+}
+function shipReapplyConfirmed(loadStartedAt){
+  shipConfirmedWrites=shipConfirmedWrites.filter(w=>w.at>=loadStartedAt);
+  shipConfirmedWrites.forEach(w=>shipApplyConfirmed(w.table,w.row,false));
+}
 async function shipWriteSODetail(projId,so,fields,insertDefaults){
   const existing=soDetails.find(d=>d.project_id===projId&&d.so_tag===so);
-  if(existing){const{error}=await sb.from('so_details').update({...fields,updated_at:new Date().toISOString()}).eq('id',existing.id);if(error)return error;Object.assign(existing,fields);return null;}
+  if(existing){
+    const r=await shipVerifiedUpdate('so_details',existing.id,{...fields,updated_at:new Date().toISOString()});
+    if(r.error)return r.error;
+    shipApplyConfirmed('so_details',r.row);return null;
+  }
   const{data,error}=await sb.from('so_details').insert({...(insertDefaults||{}),project_id:projId,so_tag:so,...fields}).select().single();
-  if(error)return error;if(data)soDetails.push(data);return null;
+  if(error)return error;
+  if(!data)return{code:'NO_ROWS',message:'the database did not return the new so_details row — the save may have been blocked by a permission rule'};
+  shipApplyConfirmed('so_details',data);return null;
 }
 // Small line(s) under the status: Sales, type / method, Dedicated approval,
 // carrier + tracking/PRO, hold reason, customs delay.
@@ -3028,6 +3105,20 @@ function shipRowMetaHtml(det,status,proj,ctx){
   if(st==='On hold')out.push(line('⏸ '+esc(det.hold_reason||'No reason recorded')+(det.hold_note?' — '+esc(det.hold_note):'')+(det.hold_previous_status?' · was '+esc(shipStatusLabel(shipStatusNorm(det.hold_previous_status))):''),'color:#9a3412;font-weight:700'));
   if(st==='Customs delay')out.push(line('🛃 '+esc(det.customs_delay_reason||'No reason recorded')+(det.customs_delay_note?' — '+esc(det.customs_delay_note):''),'color:var(--red);font-weight:700'));
   return out.join('');
+}
+// Yes / no dialog inside the page. Resolves true / false.
+function shipConfirmModal({title,text,ok}){
+  return new Promise(resolve=>{
+    const root=document.getElementById('modal-root');
+    root.innerHTML=`<div class="modal-backdrop"><div class="modal" style="width:420px" role="alertdialog" aria-modal="true" aria-labelledby="shc-title" aria-describedby="shc-text" onclick="event.stopPropagation()">
+      <div class="modal-title" id="shc-title">${esc(title)}</div>
+      <div id="shc-text" style="font-size:13px;line-height:1.5;color:var(--gray-700);margin-bottom:12px">${esc(text)}</div>
+      <div class="modal-actions"><button type="button" class="btn" id="shc-cancel">Cancel</button><button type="button" class="btn btn-primary" id="shc-ok">${esc(ok||'OK')}</button></div>
+    </div></div>`;
+    const done=v=>{closeModal();resolve(v);};
+    root.querySelector('#shc-cancel').onclick=()=>done(false);
+    root.querySelector('#shc-ok').onclick=()=>done(true);
+  });
 }
 // Reason dialog (On hold / Customs delay). Resolves {reason,note} or null.
 function shipReasonModal({title,reasons,label}){
@@ -3088,21 +3179,24 @@ async function shipStatusChangeFromUI(projId,soTag,sel){
     const pm=shipPickupMs(proj,soTag);
     const soLbl=soTag||getSOList(proj)[0]||proj?.name||'this shipment';
     const when=pm.date?'scheduled for '+fmt(pm.date):'not scheduled';
-    if(!confirm(`Pick-up for ${soLbl} is ${when} and hasn't been confirmed.\n\nConfirm pick-up and set the status to ${shipStatusLabel(status)}?`)){revert();return;}
+    // In-app dialog (a native browser pop-up can be silently suppressed).
+    const yes=await shipConfirmModal({title:'Confirm pick-up',text:`Pick-up for ${soLbl} is ${when} and hasn't been confirmed. Confirm the pick-up and set the status to ${shipStatusLabel(status)}?`,ok:'Confirm pick-up'});
+    if(!yes){revert();shipSetSaveError('Not changed — '+(proj?.name||'')+' '+soLbl+' stays '+shipStatusLabel(shipStatusNorm(prev))+' because its pick-up was not confirmed.');return;}
     const{data,error}=await sb.from('milestone_done').insert({milestone_id:pm.id,project_id:projId,marked_done:true,marked_by:currentUserName}).select().single();
     if(error){showToast('⚠ Pick-up not confirmed: '+error.message);revert();return;}
     milestoneDone[pm.id]=data||{milestone_id:pm.id};
     confirmed=true;
   }
-  sel.disabled=true;
+  // Until the database confirms, the dropdown shows what is actually saved.
+  sel.value=prev;sel.disabled=true;sel.title='Saving…';
   const res=await saveShippingStatus(projId,soTag,status,prep.extra);
-  sel.disabled=false;
+  sel.disabled=false;sel.title='';
   if(res.error){
     revert();
     shipReportSaveError(res,confirmed?'Pick-up was confirmed, but the status was not saved':'Status not saved',{label:(proj?.name||'')+(so?' '+so:''),prev:shipStatusLabel(shipStatusNorm(prev))});
     return;
   }
-  sel.className='status-chip '+shipStatusChipCls(status);
+  sel.value=status;sel.className='status-chip '+shipStatusChipCls(status);
   sel.dataset.cur=status;
   const note=sel.nextElementSibling;if(note&&note.classList&&note.classList.contains('ship-stale'))note.remove();
   if(prep.extra.hold_reason)logActivity('shipment on hold','shipping',(proj?.name||'')+(so?' '+so:''),projId,shipStatusLabel(shipStatusNorm(prev)),prep.extra.hold_reason+(prep.extra.hold_note?' — '+prep.extra.hold_note:''));
@@ -3118,12 +3212,13 @@ async function shipAdHocStatusChangeFromUI(adHocId,sel){
   const revert=()=>{sel.value=prev;sel.className='status-chip '+shipStatusChipCls(prev);};
   const prep=await shipPrepareChange(r,prev,sel.value,r?.created_at,r?.name);
   if(!prep){revert();return;}
-  sel.disabled=true;
-  const{error}=await sb.from('adhoc_schedule').update({status:prep.status,...prep.extra}).eq('id',adHocId);
-  sel.disabled=false;
+  sel.value=prev;sel.disabled=true;sel.title='Saving…';
+  const ar=await shipVerifiedUpdate('adhoc_schedule',adHocId,{status:prep.status,...prep.extra});
+  const error=ar.error;
+  sel.disabled=false;sel.title='';
   if(error){revert();shipReportSaveError({error},'Status not saved',{label:r?.name||'This shipment',prev:shipStatusLabel(shipStatusNorm(prev))});return;}
-  if(r)Object.assign(r,{status:prep.status,...prep.extra});
-  sel.dataset.cur=prep.status;sel.className='status-chip '+shipStatusChipCls(prep.status);
+  shipApplyConfirmed('adhoc_schedule',ar.row);
+  sel.value=prep.status;sel.dataset.cur=prep.status;sel.className='status-chip '+shipStatusChipCls(prep.status);
   if(prep.extra.hold_reason)logActivity('shipment on hold','shipping',r?.name||'',r?.project_id||null,shipStatusLabel(shipStatusNorm(prev)),prep.extra.hold_reason);
   else logActivity('shipping status','shipping',r?.name||'',r?.project_id||null,shipStatusLabel(shipStatusNorm(prev)),shipStatusLabel(prep.status));
   if(typeof renderDeptView==='function'&&currentTab==='shipping')renderDeptView('shipping');
@@ -3189,9 +3284,10 @@ function openShipDetailsAdHoc(adHocId){
   const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(adHocId));
   const lp=r?.project_id?projects.find(p=>p.id===r.project_id):null;
   shipDetailsForm(r,'Shipment details · '+(r?.name||''),async v=>{
-    const{error}=await sb.from('adhoc_schedule').update(v).eq('id',adHocId);
-    if(!error&&r)Object.assign(r,v);
-    return error;
+    const ar=await shipVerifiedUpdate('adhoc_schedule',adHocId,v);
+    if(ar.error)return ar.error;
+    shipApplyConfirmed('adhoc_schedule',ar.row);
+    return null;
   },{name:(r?.name||'')+(r?.so?' '+r.so:''),projectId:r?.project_id||null,adhocId:adHocId,scope:'adhoc:'+adHocId,planned:r?.delivery_date||r?.deliveryDate||null,created:r?.created_at,pm:r?.pm||lp?.pm,sales:lp?.sales});
 }
 
@@ -3211,7 +3307,7 @@ function shipStoredRows(){
 function shipStorageWriterSO(projId,so){return f=>shipWriteSODetail(projId,so,f);}
 function shipStorageWriterAdHoc(id){
   const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(id));
-  return async f=>{const{error}=await sb.from('adhoc_schedule').update(f).eq('id',id);if(!error&&r)Object.assign(r,f);return error||null;};
+  return async f=>{const ar=await shipVerifiedUpdate('adhoc_schedule',id,f);if(ar.error)return ar.error;shipApplyConfirmed('adhoc_schedule',ar.row);return null;};
 }
 // Storage dialog. rows: [{label, projectId, write(fields)->error|null}]; or
 // pickProject:true to choose a project and tick only the SOs actually stored.
@@ -3437,18 +3533,21 @@ async function saveShippingStatus(projId,soTag,status,extra){
       :async()=>{
         const row=soDetails.find(d=>d.project_id===projId&&d.so_tag===only);
         if(!row)return null;
-        const{error}=await sb.from('so_details').delete().eq('id',row.id);
-        if(!error)soDetails.splice(soDetails.indexOf(row),1);
-        return error||null;
+        const{data,error}=await sb.from('so_details').delete().eq('id',row.id).select('id');
+        if(error)return error;
+        if(!data||!data.length)return{code:'NO_ROWS',message:'the database did not remove the new so_details row (0 rows deleted — a permission rule may have blocked it)'};
+        soDetails.splice(soDetails.indexOf(row),1);
+        return null;
       };
   }
-  const{error}=await sb.from('projects').update({shipping_status:status}).eq('id',projId);
+  const pr=await shipVerifiedUpdate('projects',projId,{shipping_status:status});
+  const error=pr.error;
   if(error){
     const undoErr=undo?await undo():null;
     if(undoErr)return{error,partial:{so:only,soStatus:status,projectStatus:proj?.shipping_status||'(none)',undoError:undoErr}};
     return{error};
   }
-  if(proj)proj.shipping_status=status;
+  shipApplyConfirmed('projects',pr.row);
   return{ok:true};
 }
 // Shows a failed status save. A partial save (SO row saved, project row not,
@@ -3469,8 +3568,8 @@ function shipReportSaveError(res,prefix,ctx){
   else shipSetSaveError('⚠ '+(prefix||'Status not saved')+': '+shipFriendlyError(res?.error));
 }
 async function saveAdHocShippingStatus(adHocId,status){
-  const{error}=await sb.from('adhoc_schedule').update({status}).eq('id',adHocId);
-  if(error)return{error};
+  const ar=await shipVerifiedUpdate('adhoc_schedule',adHocId,{status});
+  if(ar.error)return{error:ar.error};
   const r=(adHocRows.shipping||[]).find(x=>String(x.id)===String(adHocId));if(r)r.status=status;
   return{ok:true};
 }
@@ -3821,6 +3920,7 @@ async function loadUATAdmin(force){
   uatLoaded=true;
 }
 async function loadAll(){
+  const shipLoadStartedAt=Date.now();
   // fetchAllRows pages through each table so we always get every row,
   // regardless of Supabase's server-side Max Rows cap (a single .range()
   // request is capped server-side no matter how large a range you ask for).
@@ -3882,6 +3982,7 @@ async function loadAll(){
   checkinStatus={};(ci.data||[]).forEach(c=>{checkinStatus[c.milestone_id]=c;});
   milestoneDone={};(md.data||[]).forEach(d=>{milestoneDone[d.milestone_id]=d;});
   soDetails=sod.data||[];
+  shipReapplyConfirmed(shipLoadStartedAt);
   await shipProbeSchema();
   {const host=document.getElementById('notif-host');if(host&&!document.getElementById('notif-bell'))host.innerHTML=notifBellHtml();}
   notifLoad();
