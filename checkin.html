@@ -104,6 +104,7 @@ body.ship-board-mode .header-inner{width:100%;max-width:none;padding-left:24px;p
 .shb-sel{flex:1;min-width:0;font-size:11px;padding:4px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151;}
 .shb-note{font-size:11px;color:var(--gray-500);margin:-4px 0 10px;}
 /* Shipping dialogs + Details button */
+.ci-ship-banner{display:flex;align-items:center;gap:10px;font-size:12.5px;font-weight:600;border-radius:var(--radius-lg);padding:10px 14px;margin-bottom:10px;line-height:1.4;}
 .shb-det{font-family:var(--font);font-size:11px;font-weight:600;padding:4px 9px;border:1px solid #d1d5db;border-radius:20px;background:white;color:#374151;cursor:pointer;white-space:nowrap;}
 .ci-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:300;padding:16px;}
 .ci-modal{background:white;border-radius:var(--radius-lg);padding:18px;width:min(420px,100%);max-height:90vh;overflow-y:auto;box-shadow:0 10px 30px rgba(0,0,0,.2);}
@@ -1873,7 +1874,7 @@ function doCheckinLogin(){
   document.getElementById('login-wrap').style.display='none';
   document.getElementById('main-wrap').style.display='block';
   // Show dept badge in header
-  document.getElementById('dept-badge').innerHTML=`<span class="dept-pill" style="background:${dept.color}20;color:${dept.color};border:1px solid ${dept.color}40">${dept.name}</span><button onclick="signOut()" style="font-size:11px;padding:4px 12px;border-radius:20px;border:1px solid #333;background:transparent;color:#888;cursor:pointer;font-family:var(--font)">Sign out</button>`;
+  document.getElementById('dept-badge').innerHTML=`<span class="dept-pill" style="background:${dept.color}20;color:${dept.color};border:1px solid ${dept.color}40">${dept.name}</span>${notifBellHtml()}<button onclick="signOut()" style="font-size:11px;padding:4px 12px;border-radius:20px;border:1px solid #333;background:transparent;color:#888;cursor:pointer;font-family:var(--font)">Sign out</button>`;
   // Header greeting
   document.getElementById('ci-header').innerHTML=`
     <div style="font-size:18px;font-weight:600;margin-bottom:2px">Good ${getGreeting()}, ${name} 👋</div>
@@ -1924,7 +1925,27 @@ async function loadCheckinData(){
   // indexing line above restores them too. No separate adhoc_id column exists.
   window._adHocShipping=(ah.data||[]).filter(r=>r.dept==='shipping');
   window._adHocInstall=(ah.data||[]).filter(r=>r.dept==='installation');
+  await ciProbeShipSchema();
+  await ciLoadShipSettings();
+  notifLoad();
   render();
+}
+// Reads the shared Ticket # cutoff (same app_settings row Ops Hub edits).
+async function ciLoadShipSettings(){
+  try{
+    const{data,error}=await sb.from('app_settings').select('key,value').eq('key',SHIP_TICKET_CUTOFF_SETTING);
+    const v=!error&&data&&data[0]?data[0].value:null;
+    const d=typeof v==='string'?v.trim().slice(0,10):'';
+    window._shipTicketCutoff=/^\d{4}-\d{2}-\d{2}$/.test(d)?d:null;
+  }catch(e){window._shipTicketCutoff=null;}
+}
+// Read-only check that the new Shipping columns exist, so a missing database
+// update is reported up front instead of as a failed save.
+async function ciProbeShipSchema(){
+  try{
+    const{error}=await sb.from('so_details').select(SHIP_WORKFLOW_COLS.join(',')).limit(1);
+    window._shipSchemaMissing=!!error&&/column|schema cache|PGRST204|42703/i.test((error.code||'')+' '+(error.message||''));
+  }catch(e){window._shipSchemaMissing=false;}
 }
 
 function setWeek(w,el){
@@ -1960,7 +1981,17 @@ function getBucket(m){
   return BUCKET_CFG[BUCKET_CFG.length-1];
 }
 
+// If drawing a week ever fails, show that clearly instead of leaving the
+// previous week's cards on screen (which looks like "the tab didn't change").
 function render(){
+  try{return renderMain();}
+  catch(e){
+    console.error('Check-in render failed',e);
+    const el=document.getElementById('ci-content');
+    if(el)el.innerHTML=`<div class="ci-ship-banner" id="ci-render-error" role="alert" style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b">⚠ Couldn't display ${procEsc(String(currentWeek||''))==='this'?'this week':'the selected week'}: ${procEsc(e?.message||String(e))}. Nothing is shown rather than the previous week's cards — please reload, and report this if it repeats.</div>`;
+  }
+}
+function renderMain(){
   if(!currentDept)return;
   // A re-render mid-drag (60s auto-refresh) would rebuild the board under the
   // pointer and cancel the drag. Defer it until the drag ends.
@@ -1984,6 +2015,8 @@ function render(){
     const isDeptItem=dept.milestoneKeys.includes(m.key)
       ||(dept.labelMatch?dept.labelMatch.some(lbl=>(m.label||'').toLowerCase().includes(lbl.toLowerCase())):false);
     if(!isDeptItem)return false;
+    // In Storage: tracked on the Storage view only — not in lanes, not overdue.
+    if(shippingDept&&ciInStorage(m))return false;
     const d=new Date(m.date+'T00:00:00');
     if(d>=start&&d<=end)return true;
     // Overdue carry-forward (Shipping only): anything dated before today that
@@ -2000,6 +2033,7 @@ function render(){
       const d=r.ship_date||'';if(!d)return;
       const dt=new Date(d+'T00:00:00');
       const item={_id:'adhoc-ship-'+r.id,_adhoc:true,key:'shipping',label:r.name,date:d,so:r.so||'',client:r.client||'',status:r.status||'',_ticketUrl:r.install_ticket_url||''};
+      if(r.in_storage)return; // Storage view only
       // Same overdue carry-forward as tracked milestones.
       if(dt>=start&&dt<=end)adHocItems.push(item);
       else if(dt<today()&&!isCheckinResolved(item)){overdueIds.add(item._id);adHocItems.push(item);}
@@ -2046,8 +2080,39 @@ function render(){
   // Older closed shipments are listed (collapsed) but kept out of the counts,
   // the attention summary and All clear.
   const olderClosedItems=[...dedupedMs,...adHocItemsActive].filter(m=>olderClosedIds.has(m._id||m.id));
-  const allItems=[...dedupedMs,...adHocItemsActive].filter(m=>!olderClosedIds.has(m._id||m.id));
+  const candidates=[...dedupedMs,...adHocItemsActive].filter(m=>!olderClosedIds.has(m._id||m.id));
+  // WEEK RULE (Shipping). A shipment appears in the week of EACH of its
+  // dates — its pick-up date and its delivery date. If they fall in
+  // different weeks it shows in both, each time with the date that falls in
+  // that week (its other date is shown as context on the card).
+  // Anything else that is still open and dated before today goes to the
+  // separate "Older shipments still open" area — never into the selected
+  // week's lanes or counts, so weeks don't all look the same:
+  //  - On hold / Customs delay from earlier weeks: always-visible strip;
+  //  - everything else overdue: collapsed list.
+  // A shipment that has a date in the selected week AND an overdue date
+  // (e.g. pick-up missed, delivery this week) stays on its one week card.
+  // Closed shipments are resolved and never counted as overdue.
+  const olderOpenIds=new Set();
+  if(shippingDept){
+    const weekKeys=new Set(candidates.filter(m=>!overdueIds.has(m._id||m.id)).map(shipBoardGroupKey));
+    candidates.forEach(m=>{
+      const id=m._id||m.id;
+      if(!overdueIds.has(id))return;
+      if(weekKeys.has(shipBoardGroupKey(m)))return;
+      olderOpenIds.add(id);
+    });
+  }
+  const olderOpenItems=candidates.filter(m=>olderOpenIds.has(m._id||m.id)).sort((a,z)=>(a.date||'').localeCompare(z.date||''));
+  const allItems=candidates.filter(m=>!olderOpenIds.has(m._id||m.id));
   window._currentCheckinItems=allItems;
+  window._ciOlderOpenItems=olderOpenItems;
+  // Older shipments (cards, not milestone rows) still open: held ones vs the rest.
+  const isHeldItem=m=>['On hold','Customs delay'].includes(shipBoardStatus(getCheckinShippingStatus(m)));
+  const olderHeldItems=olderOpenItems.filter(isHeldItem);
+  const olderOverdueItems=olderOpenItems.filter(m=>!isHeldItem(m));
+  const olderOpenCount=new Set(olderOverdueItems.map(shipBoardGroupKey)).size;
+  const olderHeldCount=new Set(olderHeldItems.map(shipBoardGroupKey)).size;
   // Closed shipments are done: keep them out of the stoplight and attention counts.
   const attnItems=shippingDept?allItems.filter(m=>!ciIsClosed(m)):allItems;
   let greens=0,yellows=0,reds=0;
@@ -2066,6 +2131,8 @@ function render(){
   if(reds)attention.push(`<span style="color:#b91c1c;font-weight:700">🔴 ${reds} escalation${reds===1?'':'s'}</span>`);
   if(yellows)attention.push(`<span style="color:#a16207;font-weight:700">🟡 ${yellows} in trouble</span>`);
   if(unchecked)attention.push(`<span style="color:#374151;font-weight:600">☐ ${unchecked} not checked in</span>`);
+  if(olderOpenCount)attention.push(`<span style="color:#991b1b;font-weight:700">⏰ ${olderOpenCount} older shipment${olderOpenCount===1?'':'s'} still open (not in this week's counts)</span>`);
+  if(olderHeldCount)attention.push(`<span style="color:#9a3412;font-weight:700">⏸ ${olderHeldCount} on hold / customs delay from earlier weeks</span>`);
   if(pendingForDept)attention.push(`<span style="color:#7c3aed;font-weight:700">⏳ ${pendingForDept} extension request${pendingForDept===1?'':'s'} pending</span>`);
   document.getElementById('attention-summary').innerHTML=attention.length?`<div style="background:white;border:1px solid var(--gray-100);border-radius:var(--radius-lg);padding:10px 14px;margin-bottom:1rem"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--gray-500);margin-bottom:6px">Needs attention</div><div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px">${attention.join('')}</div></div>`:'';
 
@@ -2082,17 +2149,19 @@ function render(){
   // Shipping only: Board / List toggle. Every other department renders exactly as before.
   const shipBoardOn=shippingDept&&ciShipView==='board';
   document.body.classList.toggle('ship-board-mode',shipBoardOn);
-  const viewToggle=shippingDept?ciShipViewToggle():'';
-  if(!allItems.length&&!olderClosedItems.length){ciContent.innerHTML=viewToggle+`<div class="empty"><div class="empty-icon">🎉</div>No ${dept.name} items for ${weekLabel}${shippingDept?', and nothing overdue':''}.<br>Try another week.</div>`;return;}
-  if(shipBoardOn){ciContent.innerHTML=viewToggle+renderShipBoard(allItems,overdueIds,olderClosedItems);return;}
+  const viewToggle=shippingDept?ciShipBannerHtml()+ciShipViewToggle():'';
+  if(shippingDept&&ciShipView==='storage'){ciContent.innerHTML=viewToggle+renderShipStorage();return;}
+  if(!allItems.length&&!olderClosedItems.length&&!olderOpenItems.length){ciContent.innerHTML=viewToggle+`<div class="empty"><div class="empty-icon">🎉</div>No ${dept.name} items for ${weekLabel}${shippingDept?', and nothing overdue':''}.<br>Try another week.</div>`;return;}
+  // Weeks run Monday–Sunday: weekend dates count in that week.
+  const weekLabelFull=weekLabel+' ('+fmt(isoD(start))+' – '+fmt(isoD(end))+')';
+  if(shipBoardOn){ciContent.innerHTML=viewToggle+renderShipBoard(allItems,overdueIds,olderClosedItems,olderOpenItems,weekLabelFull);return;}
 
   // Bucket all items by type. Overdue carry-forward items are pulled into their
   // own section at the top so they read as "needs attention now" rather than
   // being mixed into a future week's list.
   const buckets={};
-  const overdueItems=[];
+  const overdueItems=olderOverdueItems.slice();
   allItems.forEach(m=>{
-    if(overdueIds.has(m._id||m.id)){overdueItems.push(m);return;}
     const b=getBucket(m);
     if(!buckets[b.id])buckets[b.id]={...b,items:[]};
     buckets[b.id].items.push(m);
@@ -2128,14 +2197,21 @@ function render(){
   // toggle rather than conditionally rendered) so stoplights, notes, status,
   // COI, tickets and completion stay wired exactly as before.
   let overdueHtml='';
+  if(olderHeldItems.length){
+    overdueHtml+=`<div id="older-held-section" style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--gray-100)">
+      <div style="display:flex;align-items:center;gap:7px;color:#9a3412"><span style="font-size:12px;font-weight:700">On hold / Customs delay from earlier weeks</span>
+      <span id="older-held-count" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:12px;background:#ffedd5;color:#9a3412">${olderHeldCount}</span></div>
+      <div id="older-held-body" style="display:flex;flex-direction:column;gap:6px;margin-top:10px">${olderHeldItems.map(m=>ciRow(m._id||m.id,m,dept,{id:'__overdue'})).join('')}</div>
+    </div>`;
+  }
   if(overdueItems.length){
     const rowsHtml=overdueItems.map(m=>ciRow(m._id||m.id,m,dept,{id:'__overdue'})).join('');
     const open=!!ciOverdueOpen;
-    overdueHtml=`
+    overdueHtml+=`
       <div style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--gray-100)">
         <button type="button" id="overdue-toggle" onclick="toggleOverdueSection()" aria-expanded="${open?'true':'false'}" aria-controls="overdue-body"
           style="display:flex;align-items:center;gap:7px;width:100%;text-align:left;background:none;border:none;padding:2px 0;cursor:pointer;font-family:var(--font);color:var(--gray-500)">
-          <span style="font-size:12px;font-weight:600">Older items still open</span>
+          <span style="font-size:12px;font-weight:600">${shippingDept?'Older shipments still open':'Older items still open'}</span>
           <span style="font-size:11px;font-weight:600;padding:1px 7px;border-radius:12px;background:var(--gray-100);color:var(--gray-500)">${overdueItems.length}</span>
           <span id="overdue-caret" style="font-size:10px;color:var(--gray-400);transition:transform .15s;${open?'transform:rotate(180deg)':''}">▾</span>
         </button>
@@ -2222,7 +2298,7 @@ function ciRow(id,m,dept,bucket){
   }
 
   // Shipping status dropdown
-  const shipStatusSel=isShipping?`<select onchange="const itm=window._ciItemMap['${id}'];if(itm)saveCheckinShipStatus(itm,this.value).then(ok=>{if(!ok)render();})" style="font-size:11px;padding:2px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151">${ciShipStatusOptions(m,shipBoardStatus(getCheckinShippingStatus(m)))}</select><button type="button" class="shb-det" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenShipDetails(itm)">Details</button>`:'';
+  const shipStatusSel=isShipping?`<select onchange="const itm=window._ciItemMap['${id}'];if(itm)saveCheckinShipStatus(itm,this.value).then(ok=>{if(!ok)render();else showToast('Status saved ✓');})" style="font-size:11px;padding:2px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151">${ciShipStatusOptions(m,shipBoardStatus(getCheckinShippingStatus(m)))}</select><button type="button" class="shb-det" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenShipDetails(itm)">Details</button><button type="button" class="shb-det shb-store" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenStorageForItem(itm)">Storage</button>`:'';
 
   // COI controls — Shipping owns obtaining/maintaining the COI; the PM only
   // flags whether one is required, per SO, via Ops Hub's per-SO Config
@@ -2400,7 +2476,7 @@ async function markAllClear(){
 
 // ── EXTENSION REQUESTS ───────────────────────────────────────────────────
 function openExtensionModal(){
-  const items=window._currentCheckinItems||[];
+  const items=[...(window._currentCheckinItems||[]),...(window._ciOlderOpenItems||[])];
   const sel=document.getElementById('ext-item');
   if(!items.length){
     sel.innerHTML='<option value="">No items in your queue this week</option>';
@@ -2469,7 +2545,19 @@ function shipStatusLabel(s){return SHIP_BOARD_COLS.find(c=>c.status===s)?.label|
 // Same lists as the Ops Hub. Columns come from migration
 // 2026-12-shipping-workflow.sql — until it is applied, saving them fails
 // with a clear message and nothing else changes.
-const SHIP_TYPES=['LTL','Dedicated'];
+const SHIP_TYPES=['LTL','Dedicated','By Air – IOR','By Air – Ex-Works'];
+const SHIP_TYPE_AIR_IOR='By Air – IOR';
+// IOR (Importer of Record) process — tracked per SO, shown for By Air – IOR.
+const SHIP_IOR_STATUSES=['Not Started','In Progress','Complete'];
+// Ticket # is required before a NEW shipment moves past Schedule. "New" =
+// its project (or ad hoc row) was created on/after the date stored in the
+// app_settings row below — ONE setting read by both Ops Hub and Check-in,
+// edited in Ops Hub → Settings. No date is built in: the rollout date must
+// be confirmed first. While it is empty the rule is OFF (no shipment is
+// blocked); missing Ticket #s are still flagged everywhere either way.
+const SHIP_TICKET_CUTOFF_SETTING='shipping_ticket_required_from';
+// Columns added by 2026-12-shipping-workflow.sql (probed on load).
+const SHIP_WORKFLOW_COLS=['shipping_type','delivery_method','dedicated_approver_name','dedicated_approval_date','hold_reason','hold_note','hold_previous_status','hold_at','customs_delay_reason','customs_delay_note','ticket_number','carrier_eta','ior_status','in_storage','storage_location','storage_country','storage_moved_at','storage_note'];
 const SHIP_DELIVERY_METHODS=['WG','Dock-to-Dock'];
 const SHIP_DELIVERY_METHOD_LABEL={'WG':'WG (White Glove)','Dock-to-Dock':'Dock-to-Dock'};
 const SHIP_HOLD_REASONS=['Customer not ready','Site not ready','Awaiting customer approval','Awaiting payment / credit release','Missing documents or paperwork','Product or QA issue','Carrier unavailable','Other'];
@@ -2483,8 +2571,18 @@ function shipValidateReason(reason,note){
 // Dedicated needs an approver and an approval date before it can be saved.
 function shipValidateDetails(v){
   if(v.shipping_type&&!SHIP_TYPES.includes(v.shipping_type))return'Unknown shipping type.';
+  if(v.ior_status&&!SHIP_IOR_STATUSES.includes(v.ior_status))return'Unknown IOR status.';
+  if(v.carrier_eta&&!/^\d{4}-\d{2}-\d{2}$/.test(v.carrier_eta))return'Carrier ETA must be a date.';
+  if(v.ticket_number&&String(v.ticket_number).length>60)return'Ticket # is too long.';
   if(v.delivery_method&&!SHIP_DELIVERY_METHODS.includes(v.delivery_method))return'Unknown delivery method.';
   if(v.shipping_type==='Dedicated'&&(!String(v.dedicated_approver_name||'').trim()||!v.dedicated_approval_date))return'Dedicated shipments need an approver name and an approval date.';
+  return'';
+}
+// Storage details: location, country and date are required.
+function shipValidateStorage(v){
+  if(!String(v.storage_location||'').trim())return'Enter the storage location.';
+  if(!String(v.storage_country||'').trim())return'Enter the country.';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v.storage_moved_at||''))return'Enter the date it went into storage.';
   return'';
 }
 // Dedicated without approval may only sit in Schedule or On hold.
@@ -2637,6 +2735,183 @@ function ciSODetail(m){
   const so=m.so_tag||(ciIsMultiSO(proj)?null:ciSOList(proj)[0])||null;
   return so?(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===so)||null:null;
 }
+// Physically stored (Storage tab): off the active lanes and never overdue.
+function ciInStorage(m){return!!ciSODetail(m)?.in_storage;}
+function ciTicketMissing(det){return!String(det?.ticket_number||'').trim();}
+// Created on/after the configured cutoff (app_settings: shipping_ticket_required_from) → Ticket # required past Schedule.
+function ciTicketRequired(m){
+  const created=m._adhoc?((window._adHocShipping||[]).find(x=>'adhoc-ship-'+x.id===m._id)?.created_at):projects.find(p=>p.id===m.project_id)?.created_at;
+  const cut=window._shipTicketCutoff;if(!cut)return false;
+  const d=String(created||'').slice(0,10);
+  return/^\d{4}-\d{2}-\d{2}$/.test(d)&&d>=cut;
+}
+function ciTicketBlocked(m,det,status){
+  return ciTicketRequired(m)&&ciTicketMissing(det)&&!['Schedule','On hold'].includes(shipBoardStatus(status));
+}
+// Planned delivery = the SO's Delivery milestone (ad hoc: its delivery date).
+function ciPlannedDelivery(m){
+  if(m._adhoc)return(window._adHocShipping||[]).find(x=>'adhoc-ship-'+x.id===m._id)?.delivery_date||null;
+  const proj=projects.find(p=>p.id===m.project_id);
+  return milestones.filter(x=>x.key==='delivery'&&x.date&&ciMsInScope(x,m,proj)).map(x=>x.date).sort()[0]||null;
+}
+function ciShipLabel(m){
+  const proj=m._adhoc?null:projects.find(p=>p.id===m.project_id);
+  const so=m._adhoc?(m.so||''):(m.so_tag||(ciIsMultiSO(proj)?'':ciSOList(proj)[0])||'');
+  return((proj?proj.name:m.label)||'')+(so?' '+so:'');
+}
+// Turns a Supabase error into something a shipping user can act on.
+function ciShipFriendlyError(e){
+  const msg=String(e?.message||e||'unknown error');
+  if(e?.code==='PGRST204'||e?.code==='42703'||/could not find the '.*' column|column .* does not exist/i.test(msg))
+    return'the database is missing the new Shipping fields — the update 2026-12-shipping-workflow.sql has not been applied yet. Ask an admin to run it. ('+msg+')';
+  if(e?.code==='42501'||/permission denied|row-level security/i.test(msg))
+    return'the database refused the change (permission / security rule). ('+msg+')';
+  if(e?.code==='23514'||/violates check constraint/i.test(msg))
+    return'the database rejected a value (check rule). ('+msg+')';
+  return msg;
+}
+// Shipping save problems stay on screen until dismissed (a 2-second toast
+// was easy to miss, so a refused save looked like the card "jumping back").
+let ciShipError='';
+function ciShipAlert(msg){ciShipError=msg;showToast(msg);}
+function ciShipDismissError(){ciShipError='';render();}
+function ciShipBannerHtml(){
+  const parts=[];
+  if(window._shipSchemaMissing)parts.push(`<div class="ci-ship-banner" id="ci-ship-schema" role="status" style="background:#fffbeb;border:1px solid #fcd34d;color:#92400e">⚠ Database update needed: On hold, Customs delay, Storage, Ticket #, Carrier ETA, IOR and shipment-detail fields can't be saved until <b>2026-12-shipping-workflow.sql</b> is applied. Plain status moves still save.</div>`);
+  if(!window._shipTicketCutoff)parts.push(`<div class="ci-ship-banner" id="ci-ticket-rule-off" role="status" style="background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-weight:500">ℹ Ticket # rule is off — the rollout date hasn't been set in Ops Hub Settings. Missing Ticket #s are still flagged so the backlog can be worked through.</div>`);
+  if(ciShipError)parts.push(`<div class="ci-ship-banner" id="ci-ship-error" role="alert" style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b"><span>${procEsc(ciShipError)}</span><button type="button" onclick="ciShipDismissError()" style="margin-left:auto;font-family:var(--font);font-size:11px;font-weight:600;border:1px solid #fca5a5;background:white;color:#991b1b;border-radius:6px;padding:3px 9px;cursor:pointer">Dismiss</button></div>`);
+  return parts.join('');
+}
+// Who changed what, and when: written to the shared activity_log (the same
+// table Ops Hub's activity feed reads). Best effort — never blocks a save.
+async function ciLogShip(action,m,oldV,newV){
+  try{
+    const{error}=await sb.from('activity_log').insert({user_email:currentUserName||'unknown',user_name:currentUserName||'Unknown',action,entity_type:'shipping',
+      entity_name:ciShipLabel(m),project_id:m._adhoc?((window._adHocShipping||[]).find(x=>'adhoc-ship-'+x.id===m._id)?.project_id||null):(m.project_id||null),
+      old_value:oldV==null?null:String(oldV),new_value:newV==null?null:String(newV)});
+    if(error)console.warn('activity_log',error.message);
+  }catch(e){console.warn('activity_log',e);}
+}
+// Carrier ETA saved and different from the planned Delivery date — only when
+// the ETA is new or changed (never on load/refresh).
+function shipEtaNeedsNotice(planned,oldEta,newEta){return!!newEta&&newEta!==(oldEta||null)&&!!planned&&newEta!==planned;}
+// ── IN-APP NOTIFICATIONS ─────────────────────────────────────
+// Table: app_notifications (created by 2026-12-shipping-workflow.sql). One row
+// per recipient. Neither app has email/Teams/push, so this is the delivery
+// path: each person sees their notifications under the 🔔 in Ops Hub and in
+// Daily Check-in. People are matched by the name they sign in with
+// (case/space-insensitive) against the PM / Sales names on the project and
+// the project-team member(s) with the role "Logistics Lead".
+// The same code is in Ops Hub and Check-in — keep them identical.
+const NOTIFY_KIND_ETA='carrier_eta_change';
+let notifRows=[],notifUnavailable=false,notifOpen=false;
+function notifKey(n){return String(n||'').trim().replace(/\s+/g,' ').toLowerCase();}
+function notifEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function notifDiffDays(planned,eta){return Math.round((new Date(eta+'T00:00:00')-new Date(planned+'T00:00:00'))/86400000);}
+// project_team members whose role is "Logistics Lead".
+async function shipLogisticsLeads(projectId){
+  if(!projectId)return{names:[],error:null};
+  try{
+    const{data,error}=await sb.from('project_team').select('name,role').eq('project_id',projectId);
+    if(error)return{names:[],error};
+    return{names:(data||[]).filter(r=>notifKey(r.role)==='logistics lead'&&String(r.name||'').trim()).map(r=>String(r.name).trim()),error:null};
+  }catch(e){return{names:[],error:e};}
+}
+// PM, Sales, Logistics Lead(s) — one entry per person (roles merged); the
+// person who made the change is not notified about their own change.
+function shipEtaRecipients(pm,sales,leads,changedBy){
+  const out=[],by={},self=notifKey(changedBy);
+  const add=(name,role)=>{const k=notifKey(name);if(!k||k===self)return;if(!by[k]){by[k]={name:String(name).trim().replace(/\s+/g,' '),key:k,roles:[]};out.push(by[k]);}if(!by[k].roles.includes(role))by[k].roles.push(role);};
+  add(pm,'PM');add(sales,'Sales');(leads||[]).forEach(n=>add(n,'Logistics Lead'));
+  return out;
+}
+// c: {scope, projectId, soTag, adhocId, label, planned, oldEta, newEta, changedBy, recipients}
+// dedupe_key makes the same change (same shipment, same old→new ETA, same
+// person, same day) produce ONE notification even if it is saved twice or
+// from both apps; the database enforces it with a unique index.
+function shipEtaNotificationRows(c){
+  const d=notifDiffDays(c.planned,c.newEta);
+  const title='Carrier ETA changed — '+c.label;
+  const body='Planned delivery '+fmt(c.planned)+' · Carrier ETA '+fmt(c.newEta)+' ('+(d>0?d+' day'+(d===1?'':'s')+' late':Math.abs(d)+' day'+(Math.abs(d)===1?'':'s')+' early')+')'
+    +(c.oldEta?' · previous ETA '+fmt(c.oldEta):'')+' · changed by '+c.changedBy;
+  const day=new Date().toISOString().slice(0,10);
+  return c.recipients.map(r=>({recipient_name:r.name,recipient_key:r.key,recipient_role:r.roles.join(', '),kind:NOTIFY_KIND_ETA,
+    project_id:c.projectId||null,so_tag:c.soTag||null,adhoc_id:c.adhocId||null,title,body,
+    planned_date:c.planned,old_eta:c.oldEta||null,new_eta:c.newEta,changed_by:c.changedBy,
+    dedupe_key:['eta',c.scope,c.oldEta||'none',c.newEta,r.key,day].join('|')}));
+}
+// Sends only when the ETA was entered/changed AND differs from the planned
+// Delivery date. Returns {needed, sent, recipients, error, note}.
+async function shipSendEtaNotifications(c){
+  if(!shipEtaNeedsNotice(c.planned,c.oldEta,c.newEta))return{needed:false,sent:0,recipients:[]};
+  const leads=await shipLogisticsLeads(c.projectId);
+  const recipients=shipEtaRecipients(c.pm,c.sales,leads.names,c.changedBy);
+  if(!recipients.length)return{needed:true,sent:0,recipients:[],note:'there is no PM, Sales person or Logistics Lead (other than you) on this shipment'};
+  const rows=shipEtaNotificationRows({...c,recipients});
+  try{
+    const{error}=await sb.from('app_notifications').upsert(rows,{onConflict:'dedupe_key',ignoreDuplicates:true});
+    if(error)return{needed:true,sent:0,recipients,error};
+  }catch(e){return{needed:true,sent:0,recipients,error:e};}
+  return{needed:true,sent:rows.length,recipients,leadsError:leads.error};
+}
+function shipEtaResultText(res){
+  const who=r=>r.name+' ('+r.roles.join(', ')+')';
+  if(!res||!res.needed)return'';
+  if(res.error)return'Carrier ETA saved, but NO notification was sent: '+(typeof shipFriendlyError==='function'?shipFriendlyError(res.error):(typeof ciShipFriendlyError==='function'?ciShipFriendlyError(res.error):res.error.message))+' — the app_notifications table comes from 2026-12-shipping-workflow.sql.';
+  if(!res.sent)return'Carrier ETA saved — nobody was notified because '+res.note+'.';
+  return'Carrier ETA saved — notified '+res.recipients.map(who).join(', ')+(res.leadsError?' (Logistics Lead could not be looked up)':'')+'.';
+}
+// Inbox (🔔) for the signed-in person.
+function notifBellHtml(){
+  return`<span id="notif-wrap" style="position:relative;display:inline-flex;align-items:center">
+    <button type="button" id="notif-bell" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" onclick="notifToggle()" style="position:relative;font-size:15px;line-height:1;padding:5px 8px;border-radius:20px;border:1px solid #333;background:transparent;color:inherit;cursor:pointer">🔔<span id="notif-count" style="display:none;position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#dc2626;color:white;font-size:10px;font-weight:700;line-height:16px;text-align:center"></span></button>
+    <div id="notif-panel" role="dialog" aria-label="Notifications" hidden style="position:absolute;top:calc(100% + 8px);right:0;width:min(360px,90vw);max-height:440px;overflow-y:auto;background:white;color:#111;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);z-index:1000;text-align:left"></div>
+  </span>`;
+}
+async function notifLoad(){
+  const k=notifKey(currentUserName);
+  if(!k){notifRows=[];notifRender();return;}
+  try{
+    const{data,error}=await sb.from('app_notifications').select('*').eq('recipient_key',k).order('created_at',{ascending:false}).limit(50);
+    if(error){notifUnavailable=true;notifRows=[];}else{notifUnavailable=false;notifRows=data||[];}
+  }catch(e){notifUnavailable=true;notifRows=[];}
+  notifRender();
+}
+function notifRender(){
+  const unread=notifRows.filter(r=>!r.read_at).length;
+  const c=document.getElementById('notif-count');
+  if(c){c.textContent=unread>99?'99+':String(unread);c.style.display=unread?'':'none';}
+  const bell=document.getElementById('notif-bell');
+  if(bell){bell.setAttribute('aria-expanded',String(notifOpen));bell.title=notifUnavailable?'Notifications are not set up yet':(unread?unread+' unread':'No unread notifications');}
+  const p=document.getElementById('notif-panel');
+  if(!p)return;
+  p.hidden=!notifOpen;
+  if(!notifOpen)return;
+  const head=`<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #f1f1f1"><b style="font-size:13px">Notifications</b>${unread?`<button type="button" id="notif-mark-all" onclick="notifMarkAllRead()" style="margin-left:auto;font-size:11px;font-weight:600;border:1px solid #e5e7eb;background:white;border-radius:8px;padding:3px 8px;cursor:pointer">Mark all read</button>`:''}</div>`;
+  if(notifUnavailable){p.innerHTML=head+`<div id="notif-unavailable" style="padding:14px 12px;font-size:12px;color:#92400e">Notifications aren't set up yet — the database update <b>2026-12-shipping-workflow.sql</b> (app_notifications table) hasn't been applied.</div>`;return;}
+  if(!notifRows.length){p.innerHTML=head+`<div style="padding:14px 12px;font-size:12px;color:#6b7280">Nothing for ${notifEsc(currentUserName||'you')} yet.</div>`;return;}
+  p.innerHTML=head+notifRows.map(r=>`<div class="notif-item" data-id="${notifEsc(r.id)}" style="padding:10px 12px;border-bottom:1px solid #f5f5f5;${r.read_at?'opacity:.6':''}">
+    <div style="display:flex;gap:6px;align-items:flex-start">${r.read_at?'':'<span aria-label="unread" style="margin-top:5px;width:7px;height:7px;border-radius:50%;background:#dc2626;flex:0 0 auto"></span>'}<div style="font-size:12.5px;font-weight:700;line-height:1.35">${notifEsc(r.title)}</div></div>
+    <div style="font-size:12px;color:#374151;margin-top:3px;line-height:1.4">${notifEsc(r.body)}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:5px;font-size:10.5px;color:#6b7280">For you as ${notifEsc(r.recipient_role||'')}${r.created_at?' · '+notifEsc(String(r.created_at).slice(0,16).replace('T',' ')):''}${r.read_at?'':`<button type="button" class="notif-read" onclick="notifMarkRead('${notifEsc(r.id)}')" style="margin-left:auto;font-size:10.5px;font-weight:600;border:1px solid #e5e7eb;background:white;border-radius:8px;padding:2px 7px;cursor:pointer">Mark read</button>`}</div>
+  </div>`).join('');
+}
+function notifToggle(){notifOpen=!notifOpen;notifRender();}
+async function notifMarkRead(id){
+  const r=notifRows.find(x=>String(x.id)===String(id));if(!r)return;
+  const now=new Date().toISOString();
+  const{error}=await sb.from('app_notifications').update({read_at:now}).eq('id',r.id);
+  if(error){showToast('⚠ Could not mark as read: '+(error.message||error));return;}
+  r.read_at=now;notifRender();
+}
+async function notifMarkAllRead(){
+  const k=notifKey(currentUserName);if(!k)return;
+  const now=new Date().toISOString();
+  const{error}=await sb.from('app_notifications').update({read_at:now}).eq('recipient_key',k).is('read_at',null);
+  if(error){showToast('⚠ Could not mark as read: '+(error.message||error));return;}
+  notifRows.forEach(r=>{if(!r.read_at)r.read_at=now;});notifRender();
+}
+
 function ciMsInScope(x,m,proj){
   if(x.project_id!==m.project_id)return false;
   const soTag=m.so_tag||null;
@@ -2698,6 +2973,7 @@ function ciTraceShipment(q){
     return{milestone:m.id,key:m.key,date:m.date,so_tag:m.so_tag||'(none)',project:p.name,'projects.status':p.status||'',
       'projects.so_number':p.so_number||'','projects.shipping_status':p.shipping_status||'','so_details.shipping_status':sd?.shipping_status||'',
       'milestone_done':!!window._milestoneDone?.[m.id],'not_applicable':!!m.not_applicable,'check-in':(checkins[m.id]?.stoplight||'')+(checkins[m.id]?.checked?'+checked':''),
+      'so_details.hold_reason':sd?.hold_reason||'','in_storage':!!sd?.in_storage,'ticket_number':sd?.ticket_number||'',
       saved:info.status,decidedBy:info.source,shown:shipStatusLabel(shown),overdue:shown!=='Delivered'&&!!m.date&&daysDiff(m.date)<0&&!isCheckinResolved(m)};
   });
   console.table(rows);return rows;
@@ -2717,7 +2993,8 @@ async function ciPrepareShipChange(m,status,target){
   const det=target.kind==='adhoc'?target.row:target.det;
   const from=shipBoardStatus(getCheckinShippingStatus(m));
   if(status==='__prev')status=shipBoardStatus(det?.hold_previous_status||'Schedule');
-  if(shipDedicatedBlocked(det,status)){showToast('⚠ Dedicated shipment — add the approver name and approval date (Details) first');return null;}
+  if(shipDedicatedBlocked(det,status)){ciShipAlert('⚠ Dedicated shipment — add the approver name and approval date (Details) first');return null;}
+  if(ciTicketBlocked(m,det,status)){ciShipAlert('⚠ Ticket # required — add the ticket number in Details before moving '+ciShipLabel(m)+' past Schedule');return null;}
   const extra={};
   if(status==='On hold'&&from!=='On hold'){
     const r=await ciReasonModal({title:'Put shipment on hold',reasons:SHIP_HOLD_REASONS,label:'Hold reason'});
@@ -2742,18 +3019,19 @@ async function ciWriteSODetail(projectId,so,fields){
 async function saveCheckinShipStatus(m,status){
   // Same per-SO routing as before; checks each write and returns true/false
   // so the board can put a card back if the save didn't land.
-  const fail=e=>{showToast('⚠ Status not saved: '+(e?.message||'unknown error'));return false;};
+  const fromLbl=shipStatusLabel(shipBoardStatus(getCheckinShippingStatus(m)));
+  const fail=e=>{ciShipAlert('⚠ '+ciShipLabel(m)+' was not changed — it is still '+fromLbl+'. The save failed: '+ciShipFriendlyError(e));return false;};
   const target=ciShipTarget(m);
-  if(target.kind==='none'){showToast(target.msg);return false;}
+  if(target.kind==='none'){ciShipAlert(target.msg);return false;}
   if(!m._adhoc&&shipBoardStatus(status)!=='Delivered'){
     const src=ciShipStatusInfo(m).source;
-    if(src.startsWith('projects.status')){showToast('⚠ Closed because the project is complete in Ops Hub — reopen the project there first');return false;}
-    if(src.startsWith('delivery milestone')){showToast('⚠ Closed because delivery is marked done in Ops Hub — undo that first');return false;}
+    if(src.startsWith('projects.status')){ciShipAlert('⚠ Closed because the project is complete in Ops Hub — reopen the project there first');return false;}
+    if(src.startsWith('delivery milestone')){ciShipAlert('⚠ Closed because delivery is marked done in Ops Hub — undo that first');return false;}
   }
   const prep=await ciPrepareShipChange(m,status,target);
   if(!prep)return false;
   status=prep.status;
-  if(Object.keys(prep.extra).length&&target.kind==='proj'){showToast('⚠ Add an SO number to this project in Ops Hub to store hold and shipment details');return false;}
+  if(Object.keys(prep.extra).length&&target.kind==='proj'){ciShipAlert('⚠ Add an SO number to this project in Ops Hub to store hold and shipment details');return false;}
   // In transit etc. is only shown once pick-up is confirmed, so moving a
   // shipment whose pick-up is still upcoming asks to confirm it. Confirming
   // marks THIS SO's pick-up milestone done (the same milestone_done record the
@@ -2803,6 +3081,12 @@ async function saveCheckinShipStatus(m,status){
       if(target.proj)target.proj.shipping_status=status;
     }
   }
+  ciShipError='';
+  const toLbl=shipStatusLabel(status);
+  if(prep.extra.hold_reason)ciLogShip('shipment on hold',m,fromLbl,prep.extra.hold_reason+(prep.extra.hold_note?' — '+prep.extra.hold_note:''));
+  else if(prep.extra.customs_delay_reason)ciLogShip('customs delay',m,fromLbl,prep.extra.customs_delay_reason+(prep.extra.customs_delay_note?' — '+prep.extra.customs_delay_note:''));
+  else if('hold_reason' in prep.extra)ciLogShip('shipment released from hold',m,'On hold',toLbl);
+  else ciLogShip('shipping status',m,fromLbl,toLbl);
   render();
   return true;
 }
@@ -2834,40 +3118,67 @@ function ciReasonModal({title,reasons,label}){
     sel.focus();
   });
 }
-// Shipping type / delivery method / Dedicated approval for one shipment.
+// Shipment details for one SO: type, delivery method, Dedicated approval,
+// IOR status, Ticket #, Carrier ETA.
 function ciOpenShipDetails(m){
   const target=ciShipTarget(m);
-  if(target.kind==='none'){showToast(target.msg);return;}
-  if(target.kind==='proj'){showToast('⚠ Add an SO number to this project in Ops Hub to store shipment details');return;}
+  if(target.kind==='none'){ciShipAlert(target.msg);return;}
+  if(target.kind==='proj'){ciShipAlert('⚠ Add an SO number to this project in Ops Hub to store shipment details');return;}
   const det=(target.kind==='adhoc'?target.row:target.det)||{};
-  const opt=(list,cur,lbl)=>`<option value="">—</option>`+list.map(x=>`<option value="${x}"${x===cur?' selected':''}>${procEsc(lbl?.[x]||x)}</option>`).join('');
+  const planned=ciPlannedDelivery(m);
+  const opt=(list,cur,lbl)=>`<option value="">—</option>`+list.map(x=>`<option value="${procEsc(x)}"${x===cur?' selected':''}>${procEsc(lbl?.[x]||x)}</option>`).join('');
   const r=ciModalRoot();
   r.innerHTML=`<div class="ci-modal-bg" role="presentation"><div class="ci-modal" role="dialog" aria-modal="true" aria-labelledby="ci-d-title">
-    <div class="ci-modal-title" id="ci-d-title">Shipment details${target.so?' · '+procEsc(target.so):''}</div>
+    <div class="ci-modal-title" id="ci-d-title">Shipment details · ${procEsc(ciShipLabel(m))}</div>
+    <label class="ci-modal-lbl" for="ci-d-ticket">Ticket #${ciTicketRequired(m)?' (required before this shipment moves past Schedule)':''}</label><input id="ci-d-ticket" class="ci-modal-in" value="${procEsc(det.ticket_number||'')}" placeholder="e.g. 48213" autocomplete="off">
     <label class="ci-modal-lbl" for="ci-d-type">Shipping type</label><select id="ci-d-type" class="ci-modal-in">${opt(SHIP_TYPES,det.shipping_type)}</select>
+    <div id="ci-d-ior"${det.shipping_type===SHIP_TYPE_AIR_IOR||det.ior_status?'':' hidden'}>
+      <label class="ci-modal-lbl" for="ci-d-ior-st">IOR status</label><select id="ci-d-ior-st" class="ci-modal-in">${opt(SHIP_IOR_STATUSES,det.ior_status)}</select>
+    </div>
     <label class="ci-modal-lbl" for="ci-d-method">Delivery method</label><select id="ci-d-method" class="ci-modal-in">${opt(SHIP_DELIVERY_METHODS,det.delivery_method,SHIP_DELIVERY_METHOD_LABEL)}</select>
     <div id="ci-d-ded"${det.shipping_type==='Dedicated'?'':' hidden'}>
       <label class="ci-modal-lbl" for="ci-d-appr">Approver name (required for Dedicated)</label><input id="ci-d-appr" class="ci-modal-in" value="${procEsc(det.dedicated_approver_name||'')}">
       <label class="ci-modal-lbl" for="ci-d-date">Approval date (required for Dedicated)</label><input id="ci-d-date" type="date" class="ci-modal-in" value="${procEsc(det.dedicated_approval_date||'')}">
     </div>
+    <label class="ci-modal-lbl" for="ci-d-eta">Carrier ETA <span style="font-weight:400;color:var(--gray-500)">· planned delivery ${planned?fmt(planned):'not set'}</span></label><input id="ci-d-eta" type="date" class="ci-modal-in" value="${procEsc(det.carrier_eta||'')}">
     ${det.carrier||det.tracking_number?`<div class="ci-modal-lbl" style="margin-top:10px">Carrier ${procEsc(det.carrier||'—')} · Tracking / PRO ${procEsc(det.tracking_number||'—')} <span style="font-weight:400">(edit in Ops Hub SO config)</span></div>`:''}
     <div id="ci-d-err" class="ci-modal-err" role="alert"></div>
     <div class="ci-modal-btns"><button type="button" id="ci-d-cancel" class="ci-btn">Cancel</button><button type="button" id="ci-d-ok" class="ci-btn ci-btn-pri">Save</button></div>
   </div></div>`;
   const type=r.querySelector('#ci-d-type');
-  type.onchange=()=>{r.querySelector('#ci-d-ded').hidden=type.value!=='Dedicated';};
+  type.onchange=()=>{r.querySelector('#ci-d-ded').hidden=type.value!=='Dedicated';if(type.value===SHIP_TYPE_AIR_IOR)r.querySelector('#ci-d-ior').hidden=false;};
   r.querySelector('#ci-d-cancel').onclick=ciCloseModal;
   r.querySelector('#ci-d-ok').onclick=async()=>{
+    const ded=type.value==='Dedicated';
+    const iorSel=r.querySelector('#ci-d-ior-st').value||null;
     const v={shipping_type:type.value||null,delivery_method:r.querySelector('#ci-d-method').value||null,
-      dedicated_approver_name:type.value==='Dedicated'?(r.querySelector('#ci-d-appr').value.trim()||null):null,
-      dedicated_approval_date:type.value==='Dedicated'?(r.querySelector('#ci-d-date').value||null):null};
+      dedicated_approver_name:ded?(r.querySelector('#ci-d-appr').value.trim()||null):null,
+      dedicated_approval_date:ded?(r.querySelector('#ci-d-date').value||null):null,
+      ior_status:iorSel,
+      ticket_number:r.querySelector('#ci-d-ticket').value.trim()||null,
+      carrier_eta:r.querySelector('#ci-d-eta').value||null};
     const err=shipValidateDetails(v);
     if(err){r.querySelector('#ci-d-err').textContent=err;return;}
+    const oldEta=det.carrier_eta||null,oldTicket=det.ticket_number||null;
     let error=null;
     if(target.kind==='adhoc'){({error}=await sb.from('adhoc_schedule').update(v).eq('id',target.id));if(!error&&target.row)Object.assign(target.row,v);}
     else error=await ciWriteSODetail(m.project_id,target.so,v);
-    if(error){r.querySelector('#ci-d-err').textContent='Not saved: '+(error.message||'unknown error');return;}
-    ciCloseModal();showToast('Shipment details saved ✓');render();
+    if(error){r.querySelector('#ci-d-err').textContent='Not saved: '+ciShipFriendlyError(error);return;}
+    ciCloseModal();ciShipError='';
+    const changes=[];
+    if((v.ticket_number||null)!==oldTicket)changes.push('Ticket # '+(v.ticket_number||'(cleared)'));
+    if((v.carrier_eta||null)!==oldEta)changes.push('Carrier ETA '+(v.carrier_eta||'(cleared)'));
+    ciLogShip('shipment details',m,'',[v.shipping_type,v.delivery_method,v.ior_status?'IOR '+v.ior_status:'',...changes].filter(Boolean).join(' · '));
+    const projN=m._adhoc?null:projects.find(p=>p.id===m.project_id);
+    const rowN=m._adhoc?target.row:null;
+    const linked=rowN?.project_id?projects.find(p=>p.id===rowN.project_id):null;
+    const nres=await shipSendEtaNotifications({scope:m._adhoc?'adhoc:'+target.id:m.project_id+':'+target.so,projectId:m._adhoc?(rowN?.project_id||null):m.project_id,
+      soTag:m._adhoc?null:target.so,adhocId:m._adhoc?target.id:null,label:ciShipLabel(m),planned:ciPlannedDelivery(m),oldEta,newEta:v.carrier_eta||null,
+      pm:projN?.pm||rowN?.pm||linked?.pm||'',sales:projN?.sales||linked?.sales||'',changedBy:currentUserName||'Unknown'});
+    if(nres.needed&&nres.error)ciShipAlert('⚠ '+shipEtaResultText(nres));
+    else showToast(nres.needed?shipEtaResultText(nres):'Shipment details saved ✓');
+    if(nres.sent)notifLoad();
+    render();
   };
 }
 // Extra lines shown on a card / list row: Sales, type, method, approval,
@@ -2880,7 +3191,22 @@ function ciShipMetaHtml(m,status){
   const line=(t,c)=>`<div style="font-size:10.5px;margin-top:3px;${c||'color:var(--gray-500)'}">${t}</div>`;
   const tm=[det.shipping_type,det.delivery_method?SHIP_DELIVERY_METHOD_LABEL[det.delivery_method]||det.delivery_method:''].filter(Boolean).join(' · ');
   if(sales)bits.push(line('Sales: <b>'+procEsc(sales)+'</b>'));
+  // Ticket # (separate from the ticket URL). Missing is flagged on open shipments.
+  if(String(det.ticket_number||'').trim())bits.push(line('🎫 Ticket #'+procEsc(det.ticket_number),'color:#374151;font-weight:600'));
+  else if(status!=='Delivered')bits.push(`<div class="ship-ticket-missing" style="margin-top:4px"><span style="font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;background:${ciTicketRequired(m)?'#fee2e2':'#fef3c7'};color:${ciTicketRequired(m)?'#991b1b':'#92400e'}">🎫 Ticket missing${ciTicketRequired(m)?' · required past Schedule':''}</span></div>`);
   bits.push(line(tm?procEsc(tm):'Type / method not set',tm?'color:#374151;font-weight:600':'color:#9ca3af'));
+  if(det.shipping_type===SHIP_TYPE_AIR_IOR||det.ior_status){
+    const ior=det.ior_status||'Not Started';
+    bits.push(line('IOR: '+procEsc(ior),ior==='Complete'?'color:#166534;font-weight:700':ior==='In Progress'?'color:#1d4ed8;font-weight:700':'color:#92400e;font-weight:700'));
+  }
+  // Planned delivery (Delivery milestone) vs the carrier's ETA.
+  const planned=ciPlannedDelivery(m);
+  if(det.carrier_eta){
+    if(planned&&planned!==det.carrier_eta){
+      const dd=Math.round((new Date(det.carrier_eta+'T00:00:00')-new Date(planned+'T00:00:00'))/86400000);
+      bits.push(line('📅 Planned '+fmt(planned)+' · Carrier ETA <b>'+fmt(det.carrier_eta)+'</b> ('+(dd>0?dd+'d late':Math.abs(dd)+'d early')+')','color:'+(dd>0?'#b91c1c':'#1d4ed8')+';font-weight:600'));
+    } else bits.push(line('📅 Carrier ETA '+fmt(det.carrier_eta)+(planned?' · on plan':'')));
+  }
   if(det.shipping_type==='Dedicated')bits.push(det.dedicated_approver_name&&det.dedicated_approval_date
     ?line('Dedicated approved by '+procEsc(det.dedicated_approver_name)+' · '+fmt(det.dedicated_approval_date))
     :line('⚠ Dedicated — approval missing','color:#b91c1c;font-weight:700'));
@@ -2907,10 +3233,12 @@ let ciShipRenderPending=false; // a render was skipped mid-drag
 window._shipBoardGroups={};
 
 function ciShipViewToggle(){
-  const b=v=>`<button type="button" class="${ciShipView===v?'active':''}" aria-pressed="${ciShipView===v}" onclick="setShipView('${v}')">${v==='board'?'Board':'List'}</button>`;
-  return`<div class="sv-toggle" role="group" aria-label="Shipping view">${b('board')}${b('list')}</div>`;
+  const n=ciStoredShipments().length;
+  const lbl={board:'Board',list:'List',storage:'Storage'+(n?' ('+n+')':'')};
+  const b=v=>`<button type="button" id="sv-${v}" class="${ciShipView===v?'active':''}" aria-pressed="${ciShipView===v}" onclick="setShipView('${v}')">${lbl[v]}</button>`;
+  return`<div class="sv-toggle" role="group" aria-label="Shipping view">${b('board')}${b('list')}${b('storage')}</div>`;
 }
-function setShipView(v){ciShipView=v==='list'?'list':'board';render();}
+function setShipView(v){ciShipView=['list','storage'].includes(v)?v:'board';render();}
 
 // One card per shipment. A project/SO's pick-up and delivery milestones share
 // one per-SO status, so they become one card with both dates rather than two
@@ -2932,7 +3260,7 @@ function shipTicketUrl(m){
   const det=m.so_tag?(window._soDetails||[]).find(x=>x.project_id===m.project_id&&x.so_tag===m.so_tag):null;
   return det?.install_ticket_url||projects.find(p=>p.id===m.project_id)?.install_ticket_url||'';
 }
-function renderShipBoard(items,overdueIds,olderClosed){
+function renderShipBoard(items,overdueIds,olderClosed,olderOpen,weekLabel){
   const groups=[],byKey={};
   const add=(m,older)=>{
     const k=(older?'old|':'')+shipBoardGroupKey(m);
@@ -2941,6 +3269,11 @@ function renderShipBoard(items,overdueIds,olderClosed){
   };
   items.forEach(m=>add(m,false));
   (olderClosed||[]).forEach(m=>add(m,true));
+  (olderOpen||[]).forEach(m=>{
+    const k='open|'+shipBoardGroupKey(m);
+    if(!byKey[k]){byKey[k]={items:[],olderOpen:true};groups.push(byKey[k]);}
+    byKey[k].items.push(m);
+  });
   window._shipBoardGroups={};
   const cols={};SHIP_BOARD_COLS.forEach(c=>{cols[c.status]=[];});
   let overdueCount=0;
@@ -2952,6 +3285,7 @@ function renderShipBoard(items,overdueIds,olderClosed){
     g.stale=ciStaleShipStatus(g.items[0]);
     g.status=shipBoardStatus(g.raw);
     g.overdue=g.status!=='Delivered'&&g.items.some(m=>overdueIds.has(m._id||m.id));
+    if(g.olderOpen)return; // separate collapsed section below the board
     if(g.overdue)overdueCount++;
     if(g.older)return; // listed separately under Closed
     (cols[g.status]||cols.Schedule).push(g);
@@ -2965,8 +3299,37 @@ function renderShipBoard(items,overdueIds,olderClosed){
       <div class="shb-col-body" id="shb-body-${idx}">${list.length?list.map(shipBoardCard).join(''):'<div class="shb-empty">Drag a shipment here</div>'}${c.status==='Delivered'&&older.length?shipOlderClosedHtml(older):''}</div>
     </div>`;
   }).join('');
-  const note=overdueCount?`<div class="shb-note">Includes ${overdueCount} older shipment${overdueCount===1?'':'s'} still open, marked overdue.</div>`:'';
-  return note+`<div class="shb-scroll"><div class="shb-board">${colsHtml}</div></div>`;
+  const weekCount=groups.filter(g=>!g.older&&!g.olderOpen).length;
+  const openOld=groups.filter(g=>g.olderOpen).sort((a,z)=>(a.items[0].date||'').localeCompare(z.items[0].date||''));
+  const note=`<div class="shb-note" id="shb-week-note">${weekCount} shipment${weekCount===1?'':'s'} for ${procEsc(weekLabel||'this week')}${overdueCount?` · ${overdueCount} with an overdue date`:''}</div>`;
+  return note+`<div class="shb-scroll"><div class="shb-board">${colsHtml}</div></div>`+shipOlderOpenHtml(openOld);
+}
+// Unresolved shipments dated before the selected week — one collapsed
+// section below the board, oldest first. Cards keep their status menu,
+// Details and drag, so they can be worked from here.
+let ciShipOlderOpenOpen=false,ciShipOlderOpenLimit=30;
+function ciToggleOlderOpen(){ciShipOlderOpenOpen=!ciShipOlderOpenOpen;render();}
+function ciMoreOlderOpen(){ciShipOlderOpenLimit+=30;render();}
+function shipOlderOpenHtml(all){
+  if(!all.length)return'';
+  const held=all.filter(g=>['On hold','Customs delay'].includes(g.status));
+  const list=all.filter(g=>!['On hold','Customs delay'].includes(g.status));
+  const shown=ciShipOlderOpenOpen?list.slice(0,ciShipOlderOpenLimit):[];
+  const heldHtml=held.length?`<div class="shb-older-held" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--gray-100)">
+    <div style="display:flex;align-items:center;gap:7px;color:#9a3412"><span style="font-size:12px;font-weight:700">On hold / Customs delay from earlier weeks</span>
+    <span id="shb-older-held-count" style="font-size:11px;font-weight:700;padding:1px 8px;border-radius:12px;background:#ffedd5;color:#9a3412">${held.length}</span></div>
+    <div id="shb-older-held-body" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:10px">${held.map(shipBoardCard).join('')}</div>
+  </div>`:'';
+  if(!list.length)return heldHtml;
+  return heldHtml+`<div class="shb-older" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--gray-100)">
+    <button type="button" id="shb-older-open-toggle" onclick="ciToggleOlderOpen()" aria-expanded="${ciShipOlderOpenOpen}" style="display:flex;align-items:center;gap:7px;background:none;border:none;padding:2px 0;cursor:pointer;font-family:var(--font);color:#991b1b">
+      <span style="font-size:12px;font-weight:700">Older shipments still open</span>
+      <span id="shb-older-open-count" style="font-size:11px;font-weight:700;padding:1px 8px;border-radius:12px;background:#fee2e2;color:#991b1b">${list.length}</span>
+      <span style="font-size:10px;color:#9ca3af;${ciShipOlderOpenOpen?'transform:rotate(180deg)':''}">▾</span>
+    </button>
+    ${ciShipOlderOpenOpen?`<div id="shb-older-open-body" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:10px">${shown.map(shipBoardCard).join('')}</div>
+      ${list.length>shown.length?`<button type="button" onclick="ciMoreOlderOpen()" style="margin-top:8px;font-family:var(--font);font-size:12px;padding:7px 12px;border:1px solid var(--gray-300);border-radius:var(--radius);background:var(--white);cursor:pointer">Show 30 more (${list.length-shown.length} hidden)</button>`:''}`:''}
+  </div>`;
 }
 // Closed shipments from earlier weeks — collapsed by default, newest first.
 let ciShipOlderClosedOpen=false,ciShipOlderClosedLimit=20;
@@ -3000,6 +3363,24 @@ function shipBoardCard(g){
     const rel=d<0?` · ${Math.abs(d)}d overdue`:d===0?' · Today':d===1?' · Tomorrow':'';
     return`<span class="shb-date" style="background:${bg};color:${fg}">${lbl} ${fmt(m.date)}${rel}</span>`;
   }).join('');
+  // The shipment's other pick-up / delivery date (in another week) as context,
+  // so a card in its delivery week still shows when it was picked up.
+  let otherDates='';
+  if(g.status!=='Delivered'){
+    const shownDates=new Set(g.items.map(m=>(m.key==='delivery'?'d':'s')+m.date));
+    const extra=[];
+    if(!m0._adhoc){
+      const projO=projects.find(p=>p.id===m0.project_id);
+      milestones.filter(x=>['shipping','delivery'].includes(x.key)&&x.date&&ciMsInScope(x,m0,projO)).forEach(x=>{
+        const k=(x.key==='delivery'?'d':'s')+x.date;if(shownDates.has(k))return;shownDates.add(k);
+        extra.push([x.key==='delivery'?'Delivery':'Pick up',x.date]);
+      });
+    } else {
+      const r0=(window._adHocShipping||[]).find(x=>'adhoc-ship-'+x.id===m0._id);
+      if(r0?.delivery_date&&!shownDates.has('d'+r0.delivery_date))extra.push(['Delivery',r0.delivery_date]);
+    }
+    otherDates=extra.sort((a,z)=>a[1].localeCompare(z[1])).map(([l,d])=>`<span class="shb-date shb-date-other" title="In another week" style="background:transparent;border:1px dashed #cbd5e1;color:#64748b;font-weight:600">${l} ${fmt(d)} · other week</span>`).join('');
+  }
   // Only flag a stored value we don't recognise; known legacy values map quietly.
   const rawL=String(g.raw||'').trim().toLowerCase();
   const odd=rawL&&g.status!=='Delivered'&&!SHIP_LEGACY_MAP[rawL]&&!SHIP_BOARD_COLS.some(c=>c.status.toLowerCase()===rawL);
@@ -3012,7 +3393,7 @@ function shipBoardCard(g){
       ${client?`<span>${procEsc(client)}</span>`:''}
       ${pm?`<span style="font-weight:600">PM: ${procEsc(pm)}</span>`:''}
     </div>
-    <div class="shb-dates">${dates}</div>
+    <div class="shb-dates">${dates}${otherDates}</div>
     ${ciShipMetaHtml(m0,g.status)}
     ${odd?`<div style="font-size:10px;color:#a16207;font-weight:600;margin-top:5px">Saved status “${procEsc(g.raw)}” isn’t a board column — shown under Schedule</div>`:''}
     ${g.stale?`<div style="font-size:10px;color:#a16207;font-weight:600;margin-top:5px">Saved as “${procEsc(g.stale)}”, but pick-up isn’t confirmed yet</div>`:''}
@@ -3020,12 +3401,14 @@ function shipBoardCard(g){
       <select class="shb-sel" aria-label="Shipping status for ${procEsc(name)}${so?' '+procEsc(so):''}" onchange="shipSetStatus('${g.gid}',this.value)">${opts}</select>
       ${ticket?`<a href="${procEsc(ticket)}" target="_blank" rel="noopener" style="font-size:11px;color:var(--blue);font-weight:500;text-decoration:none;white-space:nowrap">🎫 Ticket ↗</a>`:''}
       <button type="button" class="shb-det" onclick="shipOpenDetails('${g.gid}')" aria-label="Shipment details">Details</button>
+      ${!m0._adhoc&&!m0.so_tag&&ciIsMultiSO(proj)?'':`<button type="button" class="shb-det shb-store" onclick="shipOpenStorage('${g.gid}')" aria-label="Move to storage">Storage</button>`}
     </div>
   </div>`;
 }
 // Don't start a drag from the status menu or the ticket link — some browsers
 // won't open a <select> inside a draggable element otherwise.
 function shipOpenDetails(gid){const g=window._shipBoardGroups[gid];if(g)ciOpenShipDetails(g.items[0]);}
+function shipOpenStorage(gid){const g=window._shipBoardGroups[gid];if(g)ciOpenStorageForItem(g.items[0]);}
 function shipCardPointerDown(e,card){card.draggable=!e.target.closest('select,a,button');}
 function shipDragStart(e,gid){
   ciShipDragGid=gid;
@@ -3071,6 +3454,129 @@ async function shipSetStatus(gid,status){
   const ok=await saveCheckinShipStatus(g.items[0],status);
   if(ok)showToast(status==='__prev'?'Released from hold ✓':'Moved to '+shipStatusLabel(status)+' ✓');
   else render();
+}
+// ── STORAGE ────────────────────────────────────────────────
+// Physically stored SOs, tracked separately from On hold. While in storage a
+// shipment keeps its saved status but is off the active lanes and never
+// overdue. Fields (so_details / adhoc_schedule): in_storage, storage_location,
+// storage_country, storage_moved_at, storage_note — same as Ops Hub.
+function ciStoredShipments(){
+  const out=[];
+  (window._soDetails||[]).filter(d=>d.in_storage).forEach(d=>{
+    const p=projects.find(x=>x.id===d.project_id);if(!p)return;
+    out.push({kind:'so',det:d,proj:p,so:d.so_tag,m:{project_id:p.id,so_tag:d.so_tag,key:'shipping',id:'stor-'+d.id}});
+  });
+  (window._adHocShipping||[]).filter(r=>r.in_storage).forEach(r=>{
+    out.push({kind:'adhoc',det:r,proj:null,so:r.so||'',m:{_id:'adhoc-ship-'+r.id,_adhoc:true,key:'shipping',label:r.name,so:r.so||'',client:r.client||''}});
+  });
+  return out.sort((a,z)=>String(a.det.storage_moved_at||'').localeCompare(String(z.det.storage_moved_at||'')));
+}
+function renderShipStorage(){
+  const list=ciStoredShipments();
+  window._ciStorageMap={};
+  const cards=list.map((x,i)=>{
+    const key='st'+i;window._ciStorageMap[key]=x;
+    const d=x.det,days=d.storage_moved_at?-daysDiff(d.storage_moved_at):null;
+    const name=x.proj?x.proj.name:(d.name||'');
+    return`<div class="shb-card shb-storage-card" data-key="${key}" style="cursor:default;border-left-color:#0f766e">
+      <div class="shb-name">${procEsc(name)}${x.kind==='adhoc'?' <span style="font-size:10px;background:var(--blue);color:white;padding:1px 5px;border-radius:6px;font-weight:600">Ad hoc</span>':''}</div>
+      <div class="shb-meta">${x.so?`<span style="font-family:var(--mono);font-size:10px;color:var(--red);font-weight:600">${procEsc(x.so)}</span>`:''}${(x.proj?.client||d.client)?`<span>${procEsc(x.proj?.client||d.client)}</span>`:''}${x.proj?.pm?`<span style="font-weight:600">PM: ${procEsc(x.proj.pm)}</span>`:''}</div>
+      <div style="font-size:12px;font-weight:700;color:#0f766e;margin-top:6px">📦 ${procEsc(d.storage_location||'—')} · ${procEsc(d.storage_country||'—')}</div>
+      <div style="font-size:11px;color:var(--gray-500);margin-top:2px">In storage since ${d.storage_moved_at?fmt(d.storage_moved_at):'—'}${days!=null?' · '+days+' day'+(days===1?'':'s'):''}</div>
+      ${d.storage_note?`<div style="font-size:11px;color:#374151;margin-top:3px">${procEsc(d.storage_note)}</div>`:''}
+      <div style="font-size:10.5px;color:var(--gray-500);margin-top:3px">Saved status: ${procEsc(shipStatusLabel(shipBoardStatus(d.shipping_status||d.status||'')))}</div>
+      <div class="shb-foot">
+        <button type="button" class="shb-det" onclick="ciEditStorage('${key}')">Edit</button>
+        <button type="button" class="shb-det shb-return" onclick="ciReturnFromStorage('${key}')">Return to Shipping</button>
+      </div>
+    </div>`;
+  }).join('');
+  return`<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <div class="shb-note" id="shb-storage-note" style="margin:0">${list.length} SO${list.length===1?'':'s'} in storage · not in the active lanes and not counted as overdue</div>
+      <button type="button" class="ci-btn ci-btn-pri" id="ci-storage-bulk" onclick="ciOpenStorageBulk()" style="margin-left:auto">+ Move SOs to storage</button>
+    </div>
+    ${list.length?`<div id="shb-storage-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px">${cards}</div>`:'<div class="empty" style="padding:1.5rem 0">Nothing in storage.</div>'}`;
+}
+// Storage details form. selection: [{label, sub, write(fields)->error|null, m}]
+function ciStorageDialog({title,rows,values,pickProject}){
+  const r=ciModalRoot();
+  const v=values||{};
+  const projOpts=pickProject?projects.filter(p=>ciSOList(p).length).map(p=>`<option value="${procEsc(p.name)}"></option>`).join(''):'';
+  r.innerHTML=`<div class="ci-modal-bg" role="presentation"><div class="ci-modal" role="dialog" aria-modal="true" aria-labelledby="ci-s-title" style="width:min(480px,100%)">
+    <div class="ci-modal-title" id="ci-s-title">${procEsc(title)}</div>
+    ${pickProject?`<label class="ci-modal-lbl" for="ci-s-proj">Project</label><input id="ci-s-proj" class="ci-modal-in" list="ci-s-projlist" placeholder="Start typing a project name…" autocomplete="off"><datalist id="ci-s-projlist">${projOpts}</datalist>
+      <div class="ci-modal-lbl">Select only the SOs that are physically in storage</div><div id="ci-s-sos" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;border:1px solid var(--gray-300);border-radius:8px;padding:8px;font-size:13px"><span style="color:var(--gray-500)">Choose a project first.</span></div>`
+      :`<div style="font-size:12px;color:#374151;margin-bottom:4px">${rows.map(x=>procEsc(x.label)).join('<br>')}</div>`}
+    <label class="ci-modal-lbl" for="ci-s-loc">Storage location</label><input id="ci-s-loc" class="ci-modal-in" value="${procEsc(v.storage_location||'')}" placeholder="e.g. USA">
+    <label class="ci-modal-lbl" for="ci-s-country">Country</label><input id="ci-s-country" class="ci-modal-in" value="${procEsc(v.storage_country||'')}" placeholder="e.g. USA">
+    <label class="ci-modal-lbl" for="ci-s-date">Date moved into storage</label><input id="ci-s-date" type="date" class="ci-modal-in" value="${procEsc(v.storage_moved_at||isoD(today()))}">
+    <label class="ci-modal-lbl" for="ci-s-note">Note <span style="font-weight:400;color:var(--gray-500)">(optional)</span></label><textarea id="ci-s-note" class="ci-modal-in" rows="2">${procEsc(v.storage_note||'')}</textarea>
+    <div id="ci-s-err" class="ci-modal-err" role="alert"></div>
+    <div class="ci-modal-btns"><button type="button" id="ci-s-cancel" class="ci-btn">Cancel</button><button type="button" id="ci-s-ok" class="ci-btn ci-btn-pri">Save</button></div>
+  </div></div>`;
+  let pickRows=rows||[];
+  if(pickProject){
+    const inp=r.querySelector('#ci-s-proj');
+    inp.oninput=()=>{
+      const p=projects.find(x=>x.name===inp.value.trim());
+      const box=r.querySelector('#ci-s-sos');
+      if(!p){box.innerHTML='<span style="color:var(--gray-500)">Choose a project first.</span>';pickRows=[];return;}
+      const sos=ciSOList(p);
+      pickRows=sos.map(so=>{
+        const det=(window._soDetails||[]).find(d=>d.project_id===p.id&&d.so_tag===so);
+        const m={project_id:p.id,so_tag:so,key:'shipping',id:'pick-'+so};
+        return{so,label:p.name+' '+so,m,det,write:f=>ciWriteSODetail(p.id,so,f)};
+      });
+      box.innerHTML=pickRows.map((x,i)=>`<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="ci-s-so" data-i="${i}"${x.det?.in_storage?' disabled':''}> <span style="font-family:var(--mono);font-weight:700;color:var(--red)">${procEsc(x.so)}</span> <span style="color:var(--gray-500);font-size:12px">${x.det?.in_storage?'already in storage ('+procEsc(x.det.storage_location||'')+')':procEsc(shipStatusLabel(shipBoardStatus(getCheckinShippingStatus(x.m))))}</span></label>`).join('');
+    };
+  }
+  r.querySelector('#ci-s-cancel').onclick=ciCloseModal;
+  return new Promise(resolve=>{
+    r.querySelector('#ci-s-ok').onclick=async()=>{
+      const f={in_storage:true,storage_location:r.querySelector('#ci-s-loc').value.trim(),storage_country:r.querySelector('#ci-s-country').value.trim(),
+        storage_moved_at:r.querySelector('#ci-s-date').value,storage_note:r.querySelector('#ci-s-note').value.trim()||null};
+      const err=shipValidateStorage(f);
+      if(err){r.querySelector('#ci-s-err').textContent=err;return;}
+      const chosen=pickProject?[...r.querySelectorAll('.ci-s-so:checked')].map(c=>pickRows[+c.dataset.i]):pickRows;
+      if(!chosen.length){r.querySelector('#ci-s-err').textContent='Tick at least one SO.';return;}
+      // Each SO is saved on its own row; report exactly which ones saved.
+      const ok=[],bad=[];
+      for(const x of chosen){const e=await x.write(f);if(e)bad.push(x.label+': '+ciShipFriendlyError(e));else{ok.push(x.label);ciLogShip(values?'storage details':'moved to storage',x.m,'',f.storage_location+', '+f.storage_country+' · '+f.storage_moved_at+(f.storage_note?' · '+f.storage_note:''));}}
+      if(bad.length){
+        r.querySelector('#ci-s-err').textContent=(ok.length?'Saved: '+ok.join(', ')+'. ':'')+'Not saved — '+bad.join('; ');
+        if(ok.length)render();
+        resolve(false);return;
+      }
+      ciCloseModal();ciShipError='';showToast((values?'Storage details saved':'Moved to storage')+' ✓ — '+ok.join(', '));render();resolve(true);
+    };
+  });
+}
+function ciStorageWriter(m){
+  const t=ciShipTarget(m);
+  if(t.kind==='adhoc')return async f=>{const{error}=await sb.from('adhoc_schedule').update(f).eq('id',t.id);if(!error&&t.row)Object.assign(t.row,f);return error||null;};
+  if(t.kind==='so')return f=>ciWriteSODetail(m.project_id,t.so,f);
+  return null;
+}
+function ciOpenStorageForItem(m){
+  const w=ciStorageWriter(m);
+  if(!w){ciShipAlert('⚠ Storage is tracked per SO — this row has no SO. Split the project by SO in Ops Hub first.');return;}
+  return ciStorageDialog({title:'Move to storage',rows:[{label:ciShipLabel(m),m,write:w}]});
+}
+function ciOpenStorageBulk(){return ciStorageDialog({title:'Move SOs to storage',pickProject:true});}
+function ciEditStorage(key){
+  const x=window._ciStorageMap?.[key];if(!x)return;
+  return ciStorageDialog({title:'Storage details',rows:[{label:ciShipLabel(x.m),m:x.m,write:ciStorageWriter(x.m)}],values:x.det});
+}
+// Leaving storage: back on the active lanes with its saved status.
+async function ciReturnFromStorage(key){
+  const x=window._ciStorageMap?.[key];if(!x)return false;
+  const w=ciStorageWriter(x.m);
+  const before=x.det.storage_location+', '+x.det.storage_country;
+  const e=await w({in_storage:false,storage_location:null,storage_country:null,storage_moved_at:null,storage_note:null});
+  if(e){ciShipAlert('⚠ '+ciShipLabel(x.m)+' is still in storage — the save failed: '+ciShipFriendlyError(e));render();return false;}
+  ciShipError='';
+  ciLogShip('returned from storage',x.m,before,'Active shipping · '+shipStatusLabel(shipBoardStatus(x.det.shipping_status||x.det.status||'')));
+  showToast('Returned to Shipping ✓ — '+ciShipLabel(x.m));render();return true;
 }
 // Store current items for save callbacks
 window._ciItemMap={};
