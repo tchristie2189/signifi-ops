@@ -1894,6 +1894,7 @@ function getGreeting(){const h=new Date().getHours();return h<12?'morning':h<17?
 
 // ── DATA ──────────────────────────────────────────────────
 async function loadCheckinData(){
+  const loadStartedAt=Date.now();
   const[pr,ms,ci,ah,sod,ext,psec,mdone]=await Promise.all([
     sbAll('projects','created_at'),
     sbAll('milestones','date'),
@@ -1925,6 +1926,7 @@ async function loadCheckinData(){
   // indexing line above restores them too. No separate adhoc_id column exists.
   window._adHocShipping=(ah.data||[]).filter(r=>r.dept==='shipping');
   window._adHocInstall=(ah.data||[]).filter(r=>r.dept==='installation');
+  ciReapplyConfirmed(loadStartedAt);
   await ciProbeShipSchema();
   await ciLoadShipSettings();
   notifLoad();
@@ -2298,7 +2300,7 @@ function ciRow(id,m,dept,bucket){
   }
 
   // Shipping status dropdown
-  const shipStatusSel=isShipping?`<select onchange="const itm=window._ciItemMap['${id}'];if(itm)saveCheckinShipStatus(itm,this.value).then(ok=>{if(!ok)render();else showToast('Status saved ✓');})" style="font-size:11px;padding:2px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151">${ciShipStatusOptions(m,shipBoardStatus(getCheckinShippingStatus(m)))}</select><button type="button" class="shb-det" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenShipDetails(itm)">Details</button><button type="button" class="shb-det shb-store" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenStorageForItem(itm)">Storage</button>`:'';
+  const shipStatusSel=isShipping?`<select onchange="const itm=window._ciItemMap['${id}'];if(itm)this.disabled=true;saveCheckinShipStatus(itm,this.value).then(ok=>{render();if(ok)showToast('Status saved ✓');})" style="font-size:11px;padding:2px 8px;border:1px solid #d1d5db;border-radius:20px;font-family:var(--font);font-weight:600;cursor:pointer;background:white;color:#374151">${ciShipStatusOptions(m,shipBoardStatus(getCheckinShippingStatus(m)))}</select><button type="button" class="shb-det" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenShipDetails(itm)">Details</button><button type="button" class="shb-det shb-store" onclick="const itm=window._ciItemMap['${id}'];if(itm)ciOpenStorageForItem(itm)">Storage</button>`:'';
 
   // COI controls — Shipping owns obtaining/maintaining the COI; the PM only
   // flags whether one is required, per SO, via Ops Hub's per-SO Config
@@ -2681,6 +2683,21 @@ function ciMsDone(ms){
   const ci=checkins[ms.id];
   return !!(ci?.checked&&ci?.stoplight==='green');
 }
+// Shipping-status confirmation of a pick-up / delivery milestone:
+//  - N/A, or "Mark done" (milestone_done, which is what confirming a pick-up
+//    writes) — explicit; or
+//  - the daily check-in (On track + ✓) once the milestone's scheduled date
+//    is TODAY or earlier — ticking it on the day confirms it that day. A tick
+//    on a future pick-up / delivery means "on track", not done — "All clear"
+//    ticks every item of the week — so it never confirms one early.
+//    (ciMsDone, used for overdue/attention, is unchanged.)
+function ciShipMsConfirmed(ms){
+  if(!ms)return false;
+  if(ms.not_applicable)return true;
+  if(window._milestoneDone?.[ms.id])return true;
+  const ci=checkins[ms.id];
+  return!!(ci?.checked&&ci?.stoplight==='green'&&ms.date&&daysDiff(ms.date)<=0);
+}
 // Project-level completion: the project's shipping status is Delivered, or the
 // project itself is marked complete in the Ops Hub.
 function ciProjectClosed(proj){
@@ -2705,7 +2722,7 @@ function ciPickupMs(m){
 // N/A, or green + checked check-in) and its date is today/upcoming or unset.
 function ciPickupPending(m){
   const pm=ciPickupMs(m);
-  return !!pm&&!ciMsDone(pm)&&(!pm.date||daysDiff(pm.date)>=0);
+  return !!pm&&!ciShipMsConfirmed(pm)&&(!pm.date||daysDiff(pm.date)>=0);
 }
 // A stored "moving" status (Picked up … Scheduled for delivery, or legacy
 // Shipped) is only believed once pick-up is confirmed. While the pick-up is
@@ -2796,7 +2813,7 @@ async function ciLogShip(action,m,oldV,newV){
 // the ETA is new or changed (never on load/refresh).
 function shipEtaNeedsNotice(planned,oldEta,newEta){return!!newEta&&newEta!==(oldEta||null)&&!!planned&&newEta!==planned;}
 // ── IN-APP NOTIFICATIONS ─────────────────────────────────────
-// Table: app_notifications (created by 2026-12-shipping-workflow.sql). One row
+// Table: app_notifications — NOT created by the migration; see the switch below. One row
 // per recipient. Neither app has email/Teams/push, so this is the delivery
 // path: each person sees their notifications under the 🔔 in Ops Hub and in
 // Daily Check-in. People are matched by the name they sign in with
@@ -2804,6 +2821,15 @@ function shipEtaNeedsNotice(planned,oldEta,newEta){return!!newEta&&newEta!==(old
 // the project-team member(s) with the role "Logistics Lead".
 // The same code is in Ops Hub and Check-in — keep them identical.
 const NOTIFY_KIND_ETA='carrier_eta_change';
+// TURNED OFF (Dec 14). Both apps reach Supabase with the shared public (anon)
+// key and identify people only by the name typed at sign-in, so the database
+// cannot tell who is reading: any notifications table these apps could read
+// would be readable by anyone holding that key. Until there is verified
+// per-person sign-in (e.g. Supabase Auth) or a server-side sender, nothing is
+// written to or read from app_notifications, the 🔔 is hidden, and saving a
+// Carrier ETA that differs from the plan tells the person saving it to let
+// the PM, Sales person and Logistics Lead know directly.
+const SHIP_NOTIFICATIONS_ENABLED=false;
 let notifRows=[],notifUnavailable=false,notifOpen=false;
 function notifKey(n){return String(n||'').trim().replace(/\s+/g,' ').toLowerCase();}
 function notifEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -2844,6 +2870,7 @@ function shipEtaNotificationRows(c){
 // Delivery date. Returns {needed, sent, recipients, error, note}.
 async function shipSendEtaNotifications(c){
   if(!shipEtaNeedsNotice(c.planned,c.oldEta,c.newEta))return{needed:false,sent:0,recipients:[]};
+  if(!SHIP_NOTIFICATIONS_ENABLED)return{needed:true,sent:0,recipients:[],disabled:true};
   const leads=await shipLogisticsLeads(c.projectId);
   const recipients=shipEtaRecipients(c.pm,c.sales,leads.names,c.changedBy);
   if(!recipients.length)return{needed:true,sent:0,recipients:[],note:'there is no PM, Sales person or Logistics Lead (other than you) on this shipment'};
@@ -2857,18 +2884,21 @@ async function shipSendEtaNotifications(c){
 function shipEtaResultText(res){
   const who=r=>r.name+' ('+r.roles.join(', ')+')';
   if(!res||!res.needed)return'';
+  if(res.disabled)return'Carrier ETA saved. It differs from the planned delivery date — automatic notifications are turned off, so let the PM, Sales person and Logistics Lead know directly.';
   if(res.error)return'Carrier ETA saved, but NO notification was sent: '+(typeof shipFriendlyError==='function'?shipFriendlyError(res.error):(typeof ciShipFriendlyError==='function'?ciShipFriendlyError(res.error):res.error.message))+' — the app_notifications table comes from 2026-12-shipping-workflow.sql.';
   if(!res.sent)return'Carrier ETA saved — nobody was notified because '+res.note+'.';
   return'Carrier ETA saved — notified '+res.recipients.map(who).join(', ')+(res.leadsError?' (Logistics Lead could not be looked up)':'')+'.';
 }
 // Inbox (🔔) for the signed-in person.
 function notifBellHtml(){
+  if(!SHIP_NOTIFICATIONS_ENABLED)return'';
   return`<span id="notif-wrap" style="position:relative;display:inline-flex;align-items:center">
     <button type="button" id="notif-bell" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" onclick="notifToggle()" style="position:relative;font-size:15px;line-height:1;padding:5px 8px;border-radius:20px;border:1px solid #333;background:transparent;color:inherit;cursor:pointer">🔔<span id="notif-count" style="display:none;position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:9px;background:#dc2626;color:white;font-size:10px;font-weight:700;line-height:16px;text-align:center"></span></button>
     <div id="notif-panel" role="dialog" aria-label="Notifications" hidden style="position:absolute;top:calc(100% + 8px);right:0;width:min(360px,90vw);max-height:440px;overflow-y:auto;background:white;color:#111;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);z-index:1000;text-align:left"></div>
   </span>`;
 }
 async function notifLoad(){
+  if(!SHIP_NOTIFICATIONS_ENABLED){notifRows=[];return;}
   const k=notifKey(currentUserName);
   if(!k){notifRows=[];notifRender();return;}
   try{
@@ -2898,6 +2928,7 @@ function notifRender(){
 }
 function notifToggle(){notifOpen=!notifOpen;notifRender();}
 async function notifMarkRead(id){
+  if(!SHIP_NOTIFICATIONS_ENABLED)return;
   const r=notifRows.find(x=>String(x.id)===String(id));if(!r)return;
   const now=new Date().toISOString();
   const{error}=await sb.from('app_notifications').update({read_at:now}).eq('id',r.id);
@@ -2905,6 +2936,7 @@ async function notifMarkRead(id){
   r.read_at=now;notifRender();
 }
 async function notifMarkAllRead(){
+  if(!SHIP_NOTIFICATIONS_ENABLED)return;
   const k=notifKey(currentUserName);if(!k)return;
   const now=new Date().toISOString();
   const{error}=await sb.from('app_notifications').update({read_at:now}).eq('recipient_key',k).is('read_at',null);
@@ -2926,15 +2958,10 @@ function ciMsInScope(x,m,proj){
 // is open in Ops Hub, so it is open here too, and is reported as a conflict.
 function ciProjectComplete(proj){return !!proj&&proj.status==='complete';}
 // A delivery milestone that closes its shipment: N/A or Ops Hub "Mark done",
-// or a daily check-in tick (On track + ✓) once the delivery date has passed.
-// A tick on a delivery dated today or later is "on track", not delivered —
-// "All clear" ticks every item of the week.
-function ciDeliveryConfirmed(ms){
-  if(!ms)return false;
-  if(ms.not_applicable||window._milestoneDone?.[ms.id])return true;
-  const ci=checkins[ms.id];
-  return !!(ci?.checked&&ci?.stoplight==='green'&&ms.date&&daysDiff(ms.date)<0);
-}
+// or a daily check-in tick (On track + ✓) on or after the delivery date.
+// A tick on a future delivery is "on track", not delivered — "All clear"
+// ticks every item of the week.
+function ciDeliveryConfirmed(ms){return ciShipMsConfirmed(ms);}
 // Which status a row shows, and the field that decided it. Order matters:
 // confirmed completion (the project closed in the Ops Hub, or this SO's
 // delivery marked done) beats any saved shipping_status, because the Ops Hub
@@ -2958,14 +2985,14 @@ function ciShipStatusInfo(m){
   if(ciProjectComplete(proj))return{status:'Delivered',source:'projects.status = complete',locked:'project'};
   const delivMs=milestones.filter(x=>x.key==='delivery'&&ciMsInScope(x,m,proj));
   const delivDone=delivMs.find(ciDeliveryConfirmed);
-  if(delivDone)return{status:'Delivered',source:'delivery milestone done ('+delivDone.id+(window._milestoneDone?.[delivDone.id]?', Mark done':delivDone.not_applicable?', N/A':', checked in after its date')+')',locked:'delivery'};
+  if(delivDone)return{status:'Delivered',source:'delivery milestone done ('+delivDone.id+(window._milestoneDone?.[delivDone.id]?', Mark done':delivDone.not_applicable?', N/A':', checked in on/after its date')+')',locked:'delivery'};
   // ── Still open in Ops Hub (project not complete, this SO's delivery not
   // done). Signals that disagree with that are reported, never used to lock.
   const conflicts=[];
   const ps=proj?.status;
   if(ps&&ps!=='complete'&&String(ps).trim().toLowerCase()==='complete')conflicts.push('projects.status is "'+ps+'" — Ops Hub only treats exactly "complete" as complete, so the project is open');
   const early=delivMs.find(x=>{const ci=checkins[x.id];return ci?.checked&&ci?.stoplight==='green';});
-  if(early)conflicts.push('Delivery ('+fmt(early.date)+') is ticked in the daily check-in but is not marked done — not counted as delivered');
+  if(early)conflicts.push('Delivery ('+fmt(early.date)+') is ticked in the daily check-in ahead of its date and is not marked done — not counted as delivered');
   const out=(status,source)=>({status,source,conflicts});
   if(soTag){const soDet=(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===soTag);if(soDet?.shipping_status)return out(soDet.shipping_status,'so_details.shipping_status ('+soTag+')');}
   // projects.shipping_status is a single project-wide value: used only on a
@@ -2979,7 +3006,7 @@ function ciShipStatusInfo(m){
   if(ciProjectClosed(proj))conflicts.push('projects.shipping_status is "'+proj.shipping_status+'" for the whole project, but this SO has no Delivered status of its own and its delivery is not done');
   // Auto-compute from this SO's milestones.
   const shipMs=milestones.find(x=>x.key==='shipping'&&ciMsInScope(x,m,proj));
-  if(shipMs&&ciMsDone(shipMs))return out('Shipped','pick-up milestone done ('+shipMs.id+')');
+  if(shipMs&&ciShipMsConfirmed(shipMs))return out('Shipped','pick-up milestone confirmed ('+shipMs.id+')');
   if(shipMs&&shipMs.date)return out('Scheduled','pick-up milestone scheduled ('+shipMs.id+')');
   return out('Pending','no status or milestone');
 }
@@ -2989,16 +3016,19 @@ function ciShipStatusInfo(m){
 // Check-in read, and which one decided the status. Writes nothing.
 function ciTraceShipment(q){
   const t=String(q||'').toLowerCase();
-  const rows=milestones.filter(m=>['shipping','delivery'].includes(m.key)).filter(m=>{
+  const exactTag=milestones.filter(m=>['shipping','delivery'].includes(m.key)&&String(m.so_tag||'').toLowerCase()===t);
+  const exactProj=new Set(exactTag.map(m=>m.project_id));
+  const exact=exactTag.concat(milestones.filter(m=>['shipping','delivery'].includes(m.key)&&!m.so_tag&&exactProj.has(m.project_id)&&!ciIsMultiSO(projects.find(p=>p.id===m.project_id))));
+  const rows=(exact.length?exact:milestones.filter(m=>['shipping','delivery'].includes(m.key)).filter(m=>{
     const p=projects.find(x=>x.id===m.project_id);
     return[(m.so_tag||''),(p?.so_number||''),(p?.name||''),(p?.client||'')].some(v=>v.toLowerCase().includes(t));
-  }).map(m=>{
+  })).map(m=>{
     const p=projects.find(x=>x.id===m.project_id)||{};
     const sd=(window._soDetails||[]).find(d=>d.project_id===m.project_id&&d.so_tag===(m.so_tag||ciSOList(p)[0]));
     const info=ciShipStatusInfo(m);const shown=shipBoardStatus(getCheckinShippingStatus(m));
     return{milestone:m.id,key:m.key,date:m.date,so_tag:m.so_tag||'(none)',project:p.name,'projects.status':p.status||'',
       'projects.so_number':p.so_number||'','projects.shipping_status':p.shipping_status||'','so_details.shipping_status':sd?.shipping_status||'',
-      'milestone_done':!!window._milestoneDone?.[m.id],'not_applicable':!!m.not_applicable,'check-in':(checkins[m.id]?.stoplight||'')+(checkins[m.id]?.checked?'+checked':'')+((window._checkinRowCount?.[m.id]||0)>1?' ('+window._checkinRowCount[m.id]+' rows — duplicates)':''),
+      'milestone_done':!!window._milestoneDone?.[m.id],'pickupConfirmed':ciShipMsConfirmed(ciPickupMs(m)),'not_applicable':!!m.not_applicable,'check-in':(checkins[m.id]?.stoplight||'')+(checkins[m.id]?.checked?'+checked':'')+((window._checkinRowCount?.[m.id]||0)>1?' ('+window._checkinRowCount[m.id]+' rows — duplicates)':''),
       'so_details.hold_reason':sd?.hold_reason||'','in_storage':!!sd?.in_storage,'ticket_number':sd?.ticket_number||'',
       'delivery confirmed (closes)':m.key==='delivery'?ciDeliveryConfirmed(m):'',
       saved:info.status,decidedBy:info.source,locked:info.locked||'',conflicts:(info.conflicts||[]).join(' | '),shown:shipStatusLabel(shown),overdue:shown!=='Delivered'&&!!m.date&&daysDiff(m.date)<0&&!isCheckinResolved(m)};
@@ -3036,12 +3066,50 @@ async function ciPrepareShipChange(m,status,target){
   }
   return{status,extra};
 }
+// Every shipping write must change exactly the intended row. Supabase
+// returns NO error when a security rule (RLS) blocks an UPDATE — it simply
+// changes 0 rows — so each update asks for the row back and checks it.
+const CI_VERIFY_KEYS=['shipping_status','status','in_storage','ticket_number','carrier_eta'];
+async function ciVerifiedUpdate(table,id,fields){
+  const{data,error}=await sb.from(table).update(fields).eq('id',id).select('*');
+  if(error)return{error};
+  const row=Array.isArray(data)?data[0]:data;
+  if(!row)return{error:{code:'NO_ROWS',message:'the database did not save the change — 0 rows were updated in '+table+'. This usually means a permission / row-level-security rule blocked it, or the row no longer exists'}};
+  for(const k of CI_VERIFY_KEYS){
+    if(!(k in fields))continue;
+    const want=fields[k]==null?null:String(fields[k]),got=row[k]==null?null:String(row[k]);
+    if(want!==got)return{error:{code:'MISMATCH',message:'the database kept '+k+' = "'+(got??'empty')+'" instead of "'+(want??'empty')+'" (another rule or trigger changed it)'}};
+  }
+  return{row};
+}
+// Rows the database has confirmed. A refresh that started before a save
+// finished may have read the old value; those rows are re-applied after the
+// refresh so a confirmed move is never shown as reverted.
+let ciConfirmedWrites=[];
+function ciApplyConfirmed(table,row,record){
+  if(!row)return;
+  const arr=table==='so_details'?(window._soDetails||(window._soDetails=[])):table==='adhoc_schedule'?(window._adHocShipping||[]):table==='projects'?projects:null;
+  if(!arr)return;
+  const i=arr.findIndex(x=>String(x.id)===String(row.id));
+  if(i>=0)Object.assign(arr[i],row);else if(table==='so_details')arr.push({...row});
+  if(record!==false)ciConfirmedWrites.push({table,row:{...row},at:Date.now()});
+}
+function ciReapplyConfirmed(loadStartedAt){
+  ciConfirmedWrites=ciConfirmedWrites.filter(w=>w.at>=loadStartedAt);
+  ciConfirmedWrites.forEach(w=>ciApplyConfirmed(w.table,w.row,false));
+}
 async function ciWriteSODetail(projectId,so,fields){
   const list=window._soDetails||(window._soDetails=[]);
   const existing=list.find(d=>d.project_id===projectId&&d.so_tag===so);
-  if(existing){const{error}=await sb.from('so_details').update({...fields,updated_at:new Date().toISOString()}).eq('id',existing.id);if(error)return error;Object.assign(existing,fields);return null;}
+  if(existing){
+    const r=await ciVerifiedUpdate('so_details',existing.id,{...fields,updated_at:new Date().toISOString()});
+    if(r.error)return r.error;
+    ciApplyConfirmed('so_details',r.row);return null;
+  }
   const{data,error}=await sb.from('so_details').insert({project_id:projectId,so_tag:so,...fields}).select().single();
-  if(error)return error;if(data)list.push(data);return null;
+  if(error)return error;
+  if(!data)return{code:'NO_ROWS',message:'the database did not return the new so_details row — the save may have been blocked by a permission rule'};
+  ciApplyConfirmed('so_details',data);return null;
 }
 async function saveCheckinShipStatus(m,status){
   // Same per-SO routing as before; checks each write and returns true/false
@@ -3069,7 +3137,10 @@ async function saveCheckinShipStatus(m,status){
     if(pm){
       const soLbl=m.so_tag||ciSOList(projG)[0]||projG?.name||'this shipment';
       const when=pm.date?'scheduled for '+fmt(pm.date):'not scheduled';
-      if(!window.confirm(`Pick-up for ${soLbl} is ${when} and hasn't been confirmed.\n\nConfirm pick-up and move it to ${shipStatusLabel(status)}?`))return false;
+      // In-app dialog (a native browser pop-up can be silently suppressed,
+      // which used to make the card jump back with no explanation).
+      const yes=await ciConfirmModal({title:'Confirm pick-up',text:`Pick-up for ${soLbl} is ${when} and hasn't been confirmed. Confirm the pick-up and move it to ${shipStatusLabel(status)}?`,ok:'Confirm pick-up'});
+      if(!yes){ciShipAlert('Not moved — '+ciShipLabel(m)+' stays '+fromLbl+' because its pick-up was not confirmed.');return false;}
       const{data,error}=await sb.from('milestone_done').insert({milestone_id:pm.id,project_id:pm.project_id,marked_done:true,marked_by:currentUserName,marked_at:new Date().toISOString()}).select().single();
       if(error)return fail(error);
       if(!window._milestoneDone)window._milestoneDone={};
@@ -3077,9 +3148,9 @@ async function saveCheckinShipStatus(m,status){
     }
   }
   if(target.kind==='adhoc'){
-    const{error}=await sb.from('adhoc_schedule').update({status,...prep.extra}).eq('id',target.id);
-    if(error)return fail(error);
-    if(target.row)Object.assign(target.row,{status,...prep.extra});
+    const r=await ciVerifiedUpdate('adhoc_schedule',target.id,{status,...prep.extra});
+    if(r.error)return fail(r.error);
+    ciApplyConfirmed('adhoc_schedule',r.row);
   } else {
     const fields={shipping_status:status,...prep.extra};
     const list=window._soDetails||(window._soDetails=[]);
@@ -3090,7 +3161,8 @@ async function saveCheckinShipStatus(m,status){
     // step. If that write fails, undo the SO write so the two never silently
     // disagree; if the undo fails too, say exactly what is stored where.
     if(!m.so_tag){
-      const{error}=await sb.from('projects').update({shipping_status:status}).eq('id',m.project_id);
+      const pr=await ciVerifiedUpdate('projects',m.project_id,{shipping_status:status});
+      const error=pr.error;
       if(error){
         let undoErr=null;
         if(target.so){
@@ -3105,7 +3177,7 @@ async function saveCheckinShipStatus(m,status){
         }
         return fail(error);
       }
-      if(target.proj)target.proj.shipping_status=status;
+      ciApplyConfirmed('projects',pr.row);
     }
   }
   ciShipError='';
@@ -3121,6 +3193,20 @@ async function saveCheckinShipStatus(m,status){
 // ── Small dialogs (hold / customs reason, shipment details) ──
 function ciModalRoot(){let r=document.getElementById('ci-modal-root');if(!r){r=document.createElement('div');r.id='ci-modal-root';document.body.appendChild(r);}return r;}
 function ciCloseModal(){const r=document.getElementById('ci-modal-root');if(r)r.innerHTML='';}
+function ciConfirmModal({title,text,ok}){
+  return new Promise(resolve=>{
+    const r=ciModalRoot();
+    r.innerHTML=`<div class="ci-modal-bg" role="presentation"><div class="ci-modal" role="alertdialog" aria-modal="true" aria-labelledby="ci-c-title" aria-describedby="ci-c-text">
+      <div class="ci-modal-title" id="ci-c-title">${procEsc(title)}</div>
+      <div id="ci-c-text" style="font-size:13px;line-height:1.5;color:#374151">${procEsc(text)}</div>
+      <div class="ci-modal-btns"><button type="button" id="ci-c-cancel" class="ci-btn">Cancel</button><button type="button" id="ci-c-ok" class="ci-btn ci-btn-pri">${procEsc(ok||'OK')}</button></div>
+    </div></div>`;
+    const done=v=>{ciCloseModal();resolve(v);};
+    r.querySelector('#ci-c-cancel').onclick=()=>done(false);
+    r.querySelector('#ci-c-ok').onclick=()=>done(true);
+    r.querySelector('#ci-c-ok').focus();
+  });
+}
 function ciReasonModal({title,reasons,label}){
   return new Promise(resolve=>{
     const r=ciModalRoot();
@@ -3477,15 +3563,14 @@ async function shipSetStatus(gid,status){
   const g=window._shipBoardGroups[gid];
   if(!g)return;
   if(status===g.status)return; // dropped back on its own column: nothing to save
+  // The card stays in its saved column (marked "saving") until the database
+  // confirms the change; only then is the board redrawn from saved data.
   const card=document.querySelector(`.shb-card[data-gid="${gid}"]`);
-  // Move the card straight away so the board feels immediate; a failed save re-renders it back.
-  const idx=SHIP_BOARD_COLS.findIndex(c=>c.status===status); // -1 for '__prev'
-  const body=idx>=0?document.getElementById('shb-body-'+idx):null;
-  if(card&&body){body.querySelector('.shb-empty')?.remove();body.prepend(card);}
   card?.classList.add('saving');
+  card?.querySelector('select')?.setAttribute('disabled','');
   const ok=await saveCheckinShipStatus(g.items[0],status);
-  if(ok)showToast(status==='__prev'?'Released from hold ✓':'Moved to '+shipStatusLabel(status)+' ✓');
-  else render();
+  render();
+  if(ok)showToast(status==='__prev'?'Released from hold ✓':'Saved — moved to '+shipStatusLabel(status)+' ✓');
 }
 // ── STORAGE ────────────────────────────────────────────────
 // Physically stored SOs, tracked separately from On hold. While in storage a
